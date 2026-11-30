@@ -17,6 +17,27 @@ public enum LibrarySyncerError: Error, Sendable, LocalizedError {
     }
 }
 
+/// A batched playlist add stopped partway: the first `appliedCount` ids already landed on
+/// the server, so a retry must send only the rest or the playlist ends up with duplicates.
+public struct PlaylistBatchWriteError: Error, LocalizedError {
+    public let appliedCount: Int
+    public let underlying: Error
+
+    public init(appliedCount: Int, underlying: Error) {
+        self.appliedCount = appliedCount
+        self.underlying = underlying
+    }
+
+    public var errorDescription: String? { underlying.localizedDescription }
+
+    /// How many ids already landed, and the error to judge — unchanged when `error` isn't a
+    /// partial batch.
+    public static func unwrap(_ error: Error) -> (applied: Int, underlying: Error) {
+        guard let partial = error as? PlaylistBatchWriteError else { return (0, error) }
+        return (partial.appliedCount, partial.underlying)
+    }
+}
+
 /// A step in a library sync: what's happening, and how far along the whole sync is.
 public struct LibrarySyncProgress: Sendable, Equatable {
     public let message: String

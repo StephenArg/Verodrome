@@ -42,6 +42,12 @@ public final class SubsonicServerApi: @unchecked Sendable {
         self.session = session
     }
 
+    /// A client over a plain session configuration, so tests can install a `URLProtocol`
+    /// stub without linking Alamofire themselves.
+    convenience init(baseURL: URL, configuration: URLSessionConfiguration) {
+        self.init(baseURL: baseURL, session: Session(configuration: configuration))
+    }
+
     public func configure(credentials: LoginCredentials) {
         baseURL = credentials.normalizedBaseURL
         username = credentials.username
@@ -263,6 +269,45 @@ public final class SubsonicServerApi: @unchecked Sendable {
         var params: [String: String] = ["playlistId": id]
         if let name { params["name"] = name }
         _ = try await request(method: "updatePlaylist", parameters: params, repeating: repeating)
+    }
+
+    /// How many song ids or indexes one playlist write carries. Navidrome is built with Go's
+    /// `net/url` cap of 10,000 query parameters and answers error 0 past it, but nginx's
+    /// default 8 KB request line runs out long before that: 150 legacy 32-hex ids at ~45
+    /// bytes each, plus auth, is about 6.8 KB.
+    public static let playlistWriteBatchSize = 150
+
+    static func batches<T>(_ items: [T], size: Int) -> [[T]] {
+        guard size > 0 else { return items.isEmpty ? [] : [items] }
+        return stride(from: 0, to: items.count, by: size).map {
+            Array(items[$0..<min($0 + size, items.count)])
+        }
+    }
+
+    /// Appends `songIds` in order, one batch per request. A failure on the first batch is
+    /// rethrown as is, since nothing landed; after that it's wrapped in
+    /// `PlaylistBatchWriteError` so a retry can skip the ids the server already has.
+    public func addToPlaylist(id: String, songIds: [String]) async throws {
+        var applied = 0
+        for batch in Self.batches(songIds, size: Self.playlistWriteBatchSize) {
+            do {
+                try await updatePlaylist(id: id, songIdsToAdd: batch)
+            } catch {
+                guard applied > 0 else { throw error }
+                throw PlaylistBatchWriteError(appliedCount: applied, underlying: error)
+            }
+            applied += batch.count
+        }
+    }
+
+    /// Removes the entries at `indexes`, highest first, so each batch leaves the positions
+    /// of the next one alone. Navidrome 0.65 maps every call's indexes onto the list
+    /// `getPlaylist` shows at that moment.
+    public func removeFromPlaylist(id: String, indexes: [Int]) async throws {
+        let ordered = Set(indexes).filter { $0 >= 0 }.sorted(by: >)
+        for batch in Self.batches(ordered, size: Self.playlistWriteBatchSize) {
+            try await updatePlaylist(id: id, songIndexesToRemove: batch)
+        }
     }
 
     public func deletePlaylist(id: String) async throws {

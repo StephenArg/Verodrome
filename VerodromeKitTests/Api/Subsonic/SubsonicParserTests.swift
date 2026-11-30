@@ -179,6 +179,20 @@ final class SubsonicParserTests: XCTestCase {
         XCTAssertEqual(navidrome.apiVersion, "1.16.1")
     }
 
+    /// The ping a Navidrome 0.65.0 release build sends. The version string feeds the
+    /// canonical-ID gate, so it has to come through with its build hash intact.
+    func testServerInfoParserReadsNavidrome065Ping() throws {
+        let xml = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <subsonic-response xmlns="http://subsonic.org/restapi" status="ok" version="1.16.1" type="navidrome" serverVersion="0.65.0 (7a1c3e9d)" openSubsonic="true"/>
+        """
+        let info = try SubsonicParsers.parseServerInfo(data: Data(xml.utf8))
+        XCTAssertEqual(info.name, "navidrome")
+        XCTAssertEqual(info.version, "0.65.0 (7a1c3e9d)")
+        XCTAssertEqual(info.apiVersion, "1.16.1")
+        XCTAssertEqual(NavidromeVersion.epoch(of: info.version), 1)
+    }
+
     /// Servers that report no type at all still have to parse.
     func testServerInfoParserFallsBackWithoutAType() throws {
         let plain = try SubsonicParsers.parseServerInfo(data: fixture("subsonic_ping.xml"))
