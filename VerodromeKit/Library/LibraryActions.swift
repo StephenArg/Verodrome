@@ -690,19 +690,29 @@ public final class LibraryActions {
             do {
                 try await syncer.addToPlaylist(playlistId: playlist.remoteId, songIds: songIds)
             } catch {
-                if LibraryMutationSyncer.isRetriableNetworkError(error) {
+                // Large adds go out in batches; `applied` of them may already be on the
+                // server, and queueing those again would duplicate them.
+                let (applied, underlying) = PlaylistBatchWriteError.unwrap(error)
+                if LibraryMutationSyncer.isRetriableNetworkError(underlying) {
                     var existing = try orderedSongs(of: playlist)
                     let existingIds = Set(existing.map(\.compoundRemoteId))
                     for song in songs where !existingIds.contains(song.compoundRemoteId) {
                         existing.append(song)
                     }
                     try repository?.replacePlaylistItems(playlist, with: existing)
-                    await mutationOutbox?.enqueue(
-                        .addToPlaylist(playlistId: playlist.remoteId, songIds: songIds)
-                    )
+                    let remaining = Array(songIds.dropFirst(applied))
+                    if !remaining.isEmpty {
+                        await mutationOutbox?.enqueue(
+                            .addToPlaylist(playlistId: playlist.remoteId, songIds: remaining)
+                        )
+                    }
                     return
                 }
-                throw error
+                if applied > 0 {
+                    // Some batches landed before the server refused the rest; show those.
+                    try? await syncer.syncPlaylistDown(id: playlist.remoteId)
+                }
+                throw underlying
             }
         }
         var existing = try orderedSongs(of: playlist)

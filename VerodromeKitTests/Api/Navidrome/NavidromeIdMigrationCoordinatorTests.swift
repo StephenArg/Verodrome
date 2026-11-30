@@ -40,6 +40,29 @@ final class NavidromeIdMigrationCoordinatorTests: XCTestCase {
         XCTAssertTrue(recorder.overlayMessages.isEmpty)
     }
 
+    /// A 0.64 → 0.65 server upgrade keeps the ID scheme: no probe, no remap, no overlay,
+    /// and the 0.64 marker stays as it is.
+    func testUpgradeFrom064To065IsNoOp() async {
+        let recorder = Recorder()
+        let coord = makeCoordinator(
+            reported: "0.65.0 (7a1c3e9d)",
+            marker: "0.64.2",
+            serverType: "navidrome",
+            sample: ["5cLJPkLA5DK2BADhoeotPk"],
+            resolves: { _ in
+                XCTFail("Same-epoch upgrade must not probe")
+                return true
+            },
+            recorder: recorder
+        )
+        let outcome = await coord.run()
+        XCTAssertEqual(outcome, .noop)
+        XCTAssertNil(recorder.markerWritten)
+        XCTAssertEqual(recorder.planCalls.count, 0)
+        XCTAssertTrue(recorder.appliedMaps.isEmpty)
+        XCTAssertTrue(recorder.overlayMessages.isEmpty)
+    }
+
     /// Pre-0.64 server + no marker: seed without probing so old-server users never pay a
     /// request.
     func testFirstTimeMarkerSeedForOldServer() async {

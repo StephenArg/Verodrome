@@ -25,6 +25,18 @@ final class NavidromeRequestIDTests: XCTestCase {
         )
     }
 
+    /// 0.65 kept the 0.64 canonical IDs, so stale local IDs must still be remapped.
+    func test065RemapsOverflowingNanoid() {
+        XCTAssertEqual(
+            NavidromeRequestID.resolve(
+                "zzzzzzzzzzzzzzzzzzzzzz",
+                serverTypeName: "navidrome",
+                version: "0.65.0 (7a1c3e9d)"
+            ),
+            "3LyqmwQBm5IRqlVjNYASwb"
+        )
+    }
+
     func test064LeavesAlreadyCanonicalIdAlone() {
         XCTAssertEqual(
             NavidromeRequestID.resolve(

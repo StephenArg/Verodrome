@@ -99,14 +99,18 @@ public final class LibraryMutationSyncer {
                 if !rest.isEmpty { rest.removeFirst() }
                 await outbox.replaceAll(rest)
             } catch {
-                if Self.isRetriableNetworkError(error) {
+                let (applied, underlying) = PlaylistBatchWriteError.unwrap(error)
+                if Self.isRetriableNetworkError(underlying) {
+                    if applied > 0 {
+                        await keepUnappliedSongs(of: head, applied: applied)
+                    }
                     await EventLogger.shared.warning(
                         "library",
-                        "Paused mutation outbox flush: \(error.localizedDescription)"
+                        "Paused mutation outbox flush: \(underlying.localizedDescription)"
                     )
                     return
                 }
-                noteRejectedPlaylist(for: head, error: error)
+                noteRejectedPlaylist(for: head, error: underlying)
                 var rest = pending
                 rest.removeFirst()
                 await outbox.replaceAll(rest)
@@ -186,7 +190,25 @@ public final class LibraryMutationSyncer {
         _ = LibraryActions.shared.notePlaylistEditRejected(playlist, error: error)
     }
 
+    /// A batched add that stopped partway already put its first `applied` songs on the
+    /// server. Trimming them from the queued add keeps the retry from duplicating them.
+    private func keepUnappliedSongs(of head: PendingLibraryMutation, applied: Int) async {
+        guard case .addToPlaylist(let playlistId, let songIds) = head else { return }
+        var current = await outbox.all()
+        guard current.first == head else { return }
+        let remaining = Array(songIds.dropFirst(applied))
+        if remaining.isEmpty {
+            current.removeFirst()
+        } else {
+            current[0] = .addToPlaylist(playlistId: playlistId, songIds: remaining)
+        }
+        await outbox.replaceAll(current)
+    }
+
     nonisolated public static func isRetriableNetworkError(_ error: Error) -> Bool {
+        if let partial = error as? PlaylistBatchWriteError {
+            return isRetriableNetworkError(partial.underlying)
+        }
         if error is URLError { return true }
         if let syncerError = error as? LibrarySyncerError, case .offline = syncerError { return true }
         if let backend = error as? BackendError, case .network = backend { return true }

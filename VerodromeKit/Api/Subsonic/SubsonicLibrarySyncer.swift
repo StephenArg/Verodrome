@@ -308,11 +308,11 @@ public final class SubsonicLibrarySyncer: LibrarySyncer, @unchecked Sendable {
     }
 
     public func addToPlaylist(playlistId: String, songIds: [String]) async throws {
-        try await server.updatePlaylist(id: playlistId, songIdsToAdd: songIds)
+        try await server.addToPlaylist(id: playlistId, songIds: songIds)
     }
 
     public func removeFromPlaylist(playlistId: String, entryIndices: [Int]) async throws {
-        try await server.updatePlaylist(id: playlistId, songIndexesToRemove: entryIndices)
+        try await server.removeFromPlaylist(id: playlistId, indexes: entryIndices)
     }
 
     public func reorderPlaylist(playlistId: String, songIds: [String]) async throws {
@@ -321,8 +321,14 @@ public final class SubsonicLibrarySyncer: LibrarySyncer, @unchecked Sendable {
         guard let playlist = playlists.first else { return }
 
         let removeIndexes = Array((playlist.songIds ?? []).indices)
-        try await server.updatePlaylist(id: playlistId, songIndexesToRemove: removeIndexes)
-        try await server.updatePlaylist(id: playlistId, songIdsToAdd: songIds)
+        do {
+            try await server.removeFromPlaylist(id: playlistId, indexes: removeIndexes)
+            try await server.addToPlaylist(id: playlistId, songIds: songIds)
+        } catch let partial as PlaylistBatchWriteError {
+            // Reorder clears and re-adds everything, so a retry rebuilds the whole list and
+            // has no use for how far this attempt got.
+            throw partial.underlying
+        }
     }
 
     public func syncPlaylistDown(id: String) async throws {

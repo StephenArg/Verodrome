@@ -26,6 +26,13 @@ final class NavidromeVersionTests: XCTestCase {
                        NavidromeVersion.Components(major: 0, minor: 65, patch: 0))
     }
 
+    func testParses065PingVersion() {
+        // The `serverVersion` a 0.65.0 release build puts on the ping response.
+        XCTAssertEqual(NavidromeVersion.parse("0.65.0 (7a1c3e9d)"),
+                       NavidromeVersion.Components(major: 0, minor: 65, patch: 0))
+        XCTAssertEqual(NavidromeVersion.isAtLeast0_64("0.65.0 (7a1c3e9d)"), true)
+    }
+
     func testEmptyOrDevReturnsNil() {
         // These are what appears in the wild for custom builds; the caller must fall
         // through to the probe rather than pick a wrong default.
@@ -148,6 +155,28 @@ final class NavidromeVersionTests: XCTestCase {
                 reportedVersion: "0.63.2",
                 markerVersion: "0.64.0"),
             .probeBackward
+        )
+    }
+
+    /// 0.65 kept the 0.64 ID scheme, so upgrading must not re-probe or remap anything.
+    func testUpgradeFrom064To065Skips() {
+        XCTAssertEqual(
+            CanonicalIdEpochDecision.decide(
+                serverTypeName: "navidrome",
+                reportedVersion: "0.65.0 (7a1c3e9d)",
+                markerVersion: "0.64.2"),
+            .skip
+        )
+    }
+
+    /// A first sign-in against 0.65 still has to check which scheme the local IDs use.
+    func testUnsetMarkerAt065ProbesForward() {
+        XCTAssertEqual(
+            CanonicalIdEpochDecision.decide(
+                serverTypeName: "navidrome",
+                reportedVersion: "0.65.0 (7a1c3e9d)",
+                markerVersion: nil),
+            .probeForward
         )
     }
 

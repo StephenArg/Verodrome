@@ -120,7 +120,7 @@ Verodrome is a native iPhone, iPad and CarPlay music player for your self-hosted
 
 - iOS / iPadOS 17+
 - Xcode 16+
-- A Navidrome, Ampache or Subsonic-compatible server
+- A Navidrome (verified with v0.65), Ampache or Subsonic-compatible server
 
 ## Setup
 
