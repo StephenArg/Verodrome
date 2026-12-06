@@ -36,6 +36,8 @@ public final class SettingsStore: ObservableObject {
     @Published public var lyricsArtworkHold: LyricsArtworkHold = .default
     /// Whether the full-screen player is washed with the current cover's color.
     @Published public var changingColorsInPlayer: Bool = true
+    /// Sound animations in the full-screen player. Off by default.
+    @Published public var visualizer: VisualizerSettings = .default
     @Published public var showRatingStars: Bool = true
     @Published public var showSongInfo: Bool = false
     /// Last.fm popular tracks on artist pages, when the library has enough of them.
@@ -99,6 +101,7 @@ public final class SettingsStore: ObservableObject {
         var showLyricsInPlayer: Bool
         var lyricsArtworkHold: LyricsArtworkHold
         var changingColorsInPlayer: Bool
+        var visualizer: VisualizerSettings
         var showRatingStars: Bool
         var showSongInfo: Bool
         var showArtistTopSongs: Bool
@@ -153,6 +156,7 @@ public final class SettingsStore: ObservableObject {
             showLyricsInPlayer: Bool,
             lyricsArtworkHold: LyricsArtworkHold,
             changingColorsInPlayer: Bool,
+            visualizer: VisualizerSettings,
             showRatingStars: Bool,
             showSongInfo: Bool,
             showArtistTopSongs: Bool,
@@ -206,6 +210,7 @@ public final class SettingsStore: ObservableObject {
             self.showLyricsInPlayer = showLyricsInPlayer
             self.lyricsArtworkHold = lyricsArtworkHold
             self.changingColorsInPlayer = changingColorsInPlayer
+            self.visualizer = visualizer
             self.showRatingStars = showRatingStars
             self.showSongInfo = showSongInfo
             self.showArtistTopSongs = showArtistTopSongs
@@ -261,6 +266,7 @@ public final class SettingsStore: ObservableObject {
             case showLyricsInPlayer
             case lyricsArtworkHold
             case changingColorsInPlayer
+            case visualizer
             case showRatingStars
             case showSongInfo
             case showArtistTopSongs
@@ -318,6 +324,7 @@ public final class SettingsStore: ObservableObject {
             showLyricsInPlayer = try c.decodeIfPresent(Bool.self, forKey: .showLyricsInPlayer) ?? false
             lyricsArtworkHold = try c.decodeIfPresent(LyricsArtworkHold.self, forKey: .lyricsArtworkHold) ?? .default
             changingColorsInPlayer = try c.decodeIfPresent(Bool.self, forKey: .changingColorsInPlayer) ?? true
+            visualizer = try c.decodeIfPresent(VisualizerSettings.self, forKey: .visualizer) ?? .default
             showRatingStars = try c.decodeIfPresent(Bool.self, forKey: .showRatingStars) ?? true
             showSongInfo = try c.decodeIfPresent(Bool.self, forKey: .showSongInfo) ?? false
             showArtistTopSongs = try c.decodeIfPresent(Bool.self, forKey: .showArtistTopSongs) ?? true
@@ -400,6 +407,7 @@ public final class SettingsStore: ObservableObject {
             try c.encode(showLyricsInPlayer, forKey: .showLyricsInPlayer)
             try c.encode(lyricsArtworkHold, forKey: .lyricsArtworkHold)
             try c.encode(changingColorsInPlayer, forKey: .changingColorsInPlayer)
+            try c.encode(visualizer, forKey: .visualizer)
             try c.encode(showRatingStars, forKey: .showRatingStars)
             try c.encode(showSongInfo, forKey: .showSongInfo)
             try c.encode(showArtistTopSongs, forKey: .showArtistTopSongs)
@@ -483,6 +491,7 @@ public final class SettingsStore: ObservableObject {
             showLyricsInPlayer: showLyricsInPlayer,
             lyricsArtworkHold: lyricsArtworkHold,
             changingColorsInPlayer: changingColorsInPlayer,
+            visualizer: visualizer,
             showRatingStars: showRatingStars,
             showSongInfo: showSongInfo,
             showArtistTopSongs: showArtistTopSongs,
@@ -569,6 +578,7 @@ public final class SettingsStore: ObservableObject {
         user.showLyricsInPlayer = showLyricsInPlayer
         user.lyricsArtworkHold = lyricsArtworkHold
         user.changingColorsInPlayer = changingColorsInPlayer
+        user.visualizer = visualizer
         user.showRatingStars = showRatingStars
         user.showSongInfo = showSongInfo
         user.showArtistTopSongs = showArtistTopSongs
@@ -606,6 +616,7 @@ public final class SettingsStore: ObservableObject {
         showLyricsInPlayer = settings.showLyricsInPlayer
         lyricsArtworkHold = settings.lyricsArtworkHold
         changingColorsInPlayer = settings.changingColorsInPlayer
+        visualizer = settings.visualizer
         showRatingStars = settings.showRatingStars
         showSongInfo = settings.showSongInfo
         showArtistTopSongs = settings.showArtistTopSongs
@@ -691,6 +702,7 @@ public final class SettingsStore: ObservableObject {
             showLyricsInPlayer = snapshot.showLyricsInPlayer
             lyricsArtworkHold = snapshot.lyricsArtworkHold
             changingColorsInPlayer = snapshot.changingColorsInPlayer
+            visualizer = snapshot.visualizer
             showRatingStars = snapshot.showRatingStars
             showSongInfo = snapshot.showSongInfo
             showArtistTopSongs = snapshot.showArtistTopSongs
@@ -759,6 +771,7 @@ public final class SettingsStore: ObservableObject {
         showLyricsInPlayer = user.showLyricsInPlayer
         lyricsArtworkHold = user.lyricsArtworkHold
         changingColorsInPlayer = user.changingColorsInPlayer
+        visualizer = user.visualizer
         showRatingStars = user.showRatingStars
         showSongInfo = user.showSongInfo
         showArtistTopSongs = user.showArtistTopSongs
@@ -799,6 +812,7 @@ public final class SettingsStore: ObservableObject {
         user.showLyricsInPlayer = showLyricsInPlayer
         user.lyricsArtworkHold = lyricsArtworkHold
         user.changingColorsInPlayer = changingColorsInPlayer
+        user.visualizer = visualizer
         user.showRatingStars = showRatingStars
         user.showSongInfo = showSongInfo
         user.showArtistTopSongs = showArtistTopSongs

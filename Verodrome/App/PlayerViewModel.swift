@@ -645,6 +645,12 @@ final class PlayerViewModel: ObservableObject {
         SettingsStore.shared.saveUserSettings(user)
     }
 
+    /// Asks the engine for live audio while a sound animation is on screen, and stops
+    /// asking once none is.
+    func setVisualizerActive(_ active: Bool) {
+        facade?.setVisualizerEnabled(active)
+    }
+
     func setEqualizerEnabled(_ enabled: Bool) {
         equalizerEnabled = enabled
         facade?.setEqualizerEnabled(enabled)

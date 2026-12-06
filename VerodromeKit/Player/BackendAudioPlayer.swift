@@ -36,6 +36,9 @@ public final class BackendAudioPlayer: NSObject, ObservableObject {
     private let eqUnit = AVAudioUnitEQ(numberOfBands: 10)
     private var equalizerAttached = false
     private var equalizerEnabled = false
+    private static let visualizerTapName = "verodrome.visualizer"
+    private var visualizerTapInstalled = false
+    private var visualizerConfigurationObserver: NSObjectProtocol?
     private var replayGainEnabled = false
     private var replayGainDb: Float = 0
     private var progressTimer: Timer?
@@ -219,6 +222,48 @@ public final class BackendAudioPlayer: NSObject, ObservableObject {
         attachEqualizerIfNeeded()
         for i in 0..<eqUnit.bands.count {
             eqUnit.bands[i].bypass = !enabled
+        }
+    }
+
+    /// Starts or stops copying the audio leaving the engine into `AudioVisualizerFeed`.
+    ///
+    /// Only on while an animation is on screen: it costs a tap on the mixer and a
+    /// spectrum every 20ms, which nothing should pay for with the player closed.
+    public func setVisualizerEnabled(_ enabled: Bool) {
+        guard enabled != visualizerTapInstalled else { return }
+        visualizerTapInstalled = enabled
+        if enabled {
+            installVisualizerTap()
+            // The tap is installed with the mixer's format of the moment. A new audio
+            // route (AirPlay, a headset with another sample rate) changes that format,
+            // so the tap is put in again to match.
+            visualizerConfigurationObserver = NotificationCenter.default.addObserver(
+                forName: .AVAudioEngineConfigurationChange,
+                object: streamingPlayer.mainMixerNode.engine,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, self.visualizerTapInstalled else { return }
+                    self.streamingPlayer.frameFiltering.remove(entry: Self.visualizerTapName)
+                    self.installVisualizerTap()
+                }
+            }
+        } else {
+            if let observer = visualizerConfigurationObserver {
+                NotificationCenter.default.removeObserver(observer)
+                visualizerConfigurationObserver = nil
+            }
+            streamingPlayer.frameFiltering.remove(entry: Self.visualizerTapName)
+            AudioVisualizerFeed.shared.reset()
+        }
+    }
+
+    private func installVisualizerTap() {
+        let feed = AudioVisualizerFeed.shared
+        feed.reset()
+        // Runs on the engine's tap thread. It only reads the buffer.
+        streamingPlayer.frameFiltering.add(entry: Self.visualizerTapName) { buffer, _ in
+            feed.ingest(buffer)
         }
     }
 

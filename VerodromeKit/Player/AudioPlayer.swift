@@ -578,6 +578,10 @@ public final class AudioPlayer: ObservableObject {
         backend.setEqualizerEnabled(enabled)
     }
 
+    public func setVisualizerEnabled(_ enabled: Bool) {
+        backend.setVisualizerEnabled(enabled)
+    }
+
     private func preloadUpcoming() async {
         // Never queue the next song while repeating one track.
         guard queueHandler.repeatMode != .one else { return }

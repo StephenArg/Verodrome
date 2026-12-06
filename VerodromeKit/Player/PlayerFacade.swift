@@ -541,6 +541,12 @@ public final class PlayerFacadeImpl: ObservableObject, PlayerFacade {
         audioPlayer.setEqualizerEnabled(enabled)
     }
 
+    /// Turns the live audio feed for sound animations on or off. See
+    /// `BackendAudioPlayer.setVisualizerEnabled`.
+    public func setVisualizerEnabled(_ enabled: Bool) {
+        audioPlayer.setVisualizerEnabled(enabled)
+    }
+
     /// Writes the scrub position into the stored queue now. Called when the app leaves the
     /// foreground, where the tick that would have carried it may never arrive.
     public func persistPlaybackPosition() {

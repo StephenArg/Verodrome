@@ -3,6 +3,7 @@ import VerodromeKit
 
 struct NowPlayingSettingsView: View {
     @EnvironmentObject private var settings: SettingsStore
+    @EnvironmentObject private var themeManager: ThemeManager
 
     var body: some View {
         Form {
@@ -37,6 +38,33 @@ struct NowPlayingSettingsView: View {
             }
 
             Section {
+                Toggle("Show Sound Animations", isOn: $settings.visualizer.isEnabled)
+                if settings.visualizer.isEnabled {
+                    Picker("Show", selection: $settings.visualizer.placement) {
+                        ForEach(VisualizerPlacement.allCases) { placement in
+                            Text(placement.label).tag(placement)
+                        }
+                    }
+                    Picker("Color", selection: $settings.visualizer.colorMode) {
+                        ForEach(VisualizerColorMode.allCases) { mode in
+                            Text(mode.label).tag(mode)
+                        }
+                    }
+                    if settings.visualizer.colorMode == .single {
+                        ColorPicker("Animation Color", selection: visualizerColorBinding, supportsOpacity: false)
+                    }
+                    ForEach(VisualizerStyle.allCases) { style in
+                        visualizerStyleRow(style)
+                    }
+                }
+            } header: {
+                Text("Sound Animation")
+            } footer: {
+                Text(visualizerFooter)
+            }
+            .onChange(of: settings.visualizer) { _, _ in settings.save() }
+
+            Section {
                 Toggle("Mini Skips", isOn: $settings.miniSkipEnabled)
                     .onChange(of: settings.miniSkipEnabled) { _, _ in settings.save() }
                 if settings.miniSkipEnabled {
@@ -64,5 +92,62 @@ struct NowPlayingSettingsView: View {
         }
         .verodromePlainList()
         .navigationTitle("Now Playing")
+    }
+
+    private var visualizerPalette: VisualizerPalette {
+        VisualizerPalette(settings: settings.visualizer, accent: themeManager.accentColor)
+    }
+
+    /// The one color the animation is drawn in. Until the user picks, it is the app's
+    /// accent color.
+    private var visualizerColorBinding: Binding<Color> {
+        Binding(
+            get: { settings.visualizer.colorHex.flatMap { Color(hex: $0) } ?? themeManager.accentColor },
+            set: { settings.visualizer.colorHex = $0.hexString }
+        )
+    }
+
+    private var visualizerFooter: String {
+        guard settings.visualizer.isEnabled else {
+            return "Draws an animation that moves with the music in the full-screen player."
+        }
+        let pick = "Each track gets one of the animations you leave selected. At least one stays selected."
+        switch settings.visualizer.placement {
+        case .doubleTap:
+            return "Double tap the artwork to switch between it and the animation. Double tapping lyrics also brings up the animation; use the lyrics button to open lyrics. \(pick)"
+        case .replaceArtwork:
+            return "The animation always takes the artwork's place, and double tap opens lyrics as usual. \(pick)"
+        }
+    }
+
+    /// One animation the user can leave in or take out of the mix. The last one left
+    /// selected can't be taken out.
+    private func visualizerStyleRow(_ style: VisualizerStyle) -> some View {
+        let isOn = settings.visualizer.styles.contains(style)
+        let isLocked = isOn && !settings.visualizer.canDisable(style)
+        return Button {
+            settings.visualizer.setStyle(style, enabled: !isOn)
+        } label: {
+            HStack(spacing: 12) {
+                VisualizerStylePreview(style: style, palette: visualizerPalette)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(style.label)
+                        .foregroundStyle(.primary)
+                    Text(style.detail)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 8)
+                Image(systemName: isOn ? "checkmark.circle.fill" : "circle")
+                    .font(.title3)
+                    .foregroundStyle(isOn ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
+                    .opacity(isLocked ? 0.45 : 1)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(style.label), \(style.detail)")
+        .accessibilityValue(isOn ? "Selected" : "Not selected")
+        .accessibilityHint(isLocked ? "The only animation selected. Select another to turn this one off." : "")
     }
 }
