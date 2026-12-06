@@ -108,12 +108,14 @@ public final class SubsonicLibrarySyncer: LibrarySyncer, @unchecked Sendable {
         let pageSize = CommonLibrarySyncer.defaultPageSize
         var ingested = 0
         var total: Int?
+        var roles = ArtistRoleIndex()
 
         while true {
             let page = try await native.songs(offset: ingested, limit: pageSize)
             if page.songs.isEmpty { break }
 
             try await ingestor.ingest(songs: page.songs)
+            roles.add(page.songs)
             ingested += page.songs.count
             total = page.total ?? total
 
@@ -127,6 +129,12 @@ public final class SubsonicLibrarySyncer: LibrarySyncer, @unchecked Sendable {
 
             if let total, ingested >= total { break }
             if page.songs.count < pageSize { break }
+        }
+
+        // Only a complete pass knows every role an artist holds; a partial one would
+        // drop roles credited on pages it never reached.
+        if !roles.isEmpty {
+            try await ingestor.applyArtistRoles(roles)
         }
 
         CommonLibrarySyncer.report(progress, "Track sync complete.", fraction: 1)

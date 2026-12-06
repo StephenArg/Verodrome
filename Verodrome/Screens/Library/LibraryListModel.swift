@@ -26,6 +26,8 @@ struct LibraryReloadKey: Equatable {
     var version: Int = 0
     /// Shuffle seed for `.random` sorts; ignored for other orderings.
     var randomSeed: Int = 0
+    /// Artists list: the role token rows must carry (`|composer|`), nil for everyone.
+    var roleFilter: String? = nil
 }
 
 /// One fetch pass for a library list.
@@ -40,6 +42,8 @@ struct LibraryFetchRequest: Sendable {
     var hideExplicit: Bool = false
     /// Stable seed for `.random` — head and full passes must share it.
     var randomSeed: Int = 0
+    /// Artists list: the role token rows must carry (`|composer|`), nil for everyone.
+    var roleFilter: String? = nil
 
     var limit: Int? { headLimit }
 
@@ -131,6 +135,8 @@ final class LibraryListModel<Item: LibraryRow> {
     private var appliedHideExplicit = false
     /// Shuffle seed for the rows currently on screen (0 unless sort is `.random`).
     private var appliedRandomSeed = 0
+    /// Role filter of the rows currently on screen.
+    private var appliedRoleFilter: String?
 
     var isSectioned: Bool { appliedSort.isAlphabetical }
 
@@ -157,15 +163,16 @@ final class LibraryListModel<Item: LibraryRow> {
         sort: LibrarySortOption,
         downloadedOnly: Bool = false,
         hideExplicit: Bool = false,
-        randomSeed: Int = 0
+        randomSeed: Int = 0,
+        roleFilter: String? = nil
     ) async {
         generation += 1
         let generation = self.generation
         let seed = sort == .random ? randomSeed : 0
 
-        if !hasRows(for: sort, downloadedOnly: downloadedOnly, hideExplicit: hideExplicit, randomSeed: seed),
+        if !hasRows(for: sort, downloadedOnly: downloadedOnly, hideExplicit: hideExplicit, randomSeed: seed, roleFilter: roleFilter),
            let cached: LibraryListPage<Item> = LibrarySectionCache.shared.page(
-            for: cacheKey(for: sort, downloadedOnly: downloadedOnly, hideExplicit: hideExplicit, randomSeed: seed)
+            for: cacheKey(for: sort, downloadedOnly: downloadedOnly, hideExplicit: hideExplicit, randomSeed: seed, roleFilter: roleFilter)
            ) {
             sections = cached.sections
             rowCount = cached.count
@@ -173,6 +180,7 @@ final class LibraryListModel<Item: LibraryRow> {
             appliedDownloadedOnly = downloadedOnly
             appliedHideExplicit = hideExplicit
             appliedRandomSeed = seed
+            appliedRoleFilter = roleFilter
             isPartial = false
         }
 
@@ -180,7 +188,7 @@ final class LibraryListModel<Item: LibraryRow> {
         // empty search so the head fetch only needs its section-bucket predicate; a
         // filtered list is small enough that the full pass is already quick.
         // Random skips the head: a capped fetch isn't a prefix of a shuffled list.
-        if !hasRows(for: sort, downloadedOnly: downloadedOnly, hideExplicit: hideExplicit, randomSeed: seed),
+        if !hasRows(for: sort, downloadedOnly: downloadedOnly, hideExplicit: hideExplicit, randomSeed: seed, roleFilter: roleFilter),
            supportsHeadPage,
            sort.supportsHeadPage,
            search.isEmpty {
@@ -195,7 +203,8 @@ final class LibraryListModel<Item: LibraryRow> {
                 headLimit: Self.headLimit,
                 downloadedOnly: downloadedOnly,
                 hideExplicit: hideExplicit,
-                randomSeed: seed
+                randomSeed: seed,
+                roleFilter: roleFilter
             )
             let head = await PerfTrace.measureAsync("LibraryList.head", details: baseCacheKey) {
                 await fetch(request)
@@ -208,6 +217,7 @@ final class LibraryListModel<Item: LibraryRow> {
                 appliedDownloadedOnly = downloadedOnly
                 appliedHideExplicit = hideExplicit
                 appliedRandomSeed = seed
+            appliedRoleFilter = roleFilter
                 isPartial = true
             }
         }
@@ -218,7 +228,8 @@ final class LibraryListModel<Item: LibraryRow> {
             headLimit: nil,
             downloadedOnly: downloadedOnly,
             hideExplicit: hideExplicit,
-            randomSeed: seed
+            randomSeed: seed,
+            roleFilter: roleFilter
         )
         let full = await PerfTrace.measureAsync("LibraryList.full", details: baseCacheKey) {
             await fetch(request)
@@ -230,10 +241,11 @@ final class LibraryListModel<Item: LibraryRow> {
         appliedDownloadedOnly = downloadedOnly
         appliedHideExplicit = hideExplicit
         appliedRandomSeed = seed
+        appliedRoleFilter = roleFilter
         isPartial = false
         LibrarySectionCache.shared.store(
             full,
-            for: cacheKey(for: sort, downloadedOnly: downloadedOnly, hideExplicit: hideExplicit, randomSeed: seed)
+            for: cacheKey(for: sort, downloadedOnly: downloadedOnly, hideExplicit: hideExplicit, randomSeed: seed, roleFilter: roleFilter)
         )
     }
 
@@ -251,23 +263,27 @@ final class LibraryListModel<Item: LibraryRow> {
         for sort: LibrarySortOption,
         downloadedOnly: Bool,
         hideExplicit: Bool,
-        randomSeed: Int
+        randomSeed: Int,
+        roleFilter: String?
     ) -> Bool {
         !sections.isEmpty
             && appliedSort == sort
             && appliedDownloadedOnly == downloadedOnly
             && appliedHideExplicit == hideExplicit
             && appliedRandomSeed == randomSeed
+            && appliedRoleFilter == roleFilter
     }
 
-    /// Cached per ordering, download filter, explicit filter, and (for random) shuffle seed.
+    /// Cached per ordering, download filter, explicit filter, role filter, and (for
+    /// random) shuffle seed.
     private func cacheKey(
         for sort: LibrarySortOption,
         downloadedOnly: Bool,
         hideExplicit: Bool,
-        randomSeed: Int
+        randomSeed: Int,
+        roleFilter: String?
     ) -> String {
-        "\(baseCacheKey).\(sort.rawValue).dl=\(downloadedOnly).ex=\(hideExplicit).seed=\(randomSeed)"
+        "\(baseCacheKey).\(sort.rawValue).dl=\(downloadedOnly).ex=\(hideExplicit).seed=\(randomSeed).role=\(roleFilter ?? "-")"
     }
 }
 

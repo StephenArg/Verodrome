@@ -14,11 +14,16 @@ struct ArtistsView: View {
     @State private var searchText = ""
     @State private var debouncedSearch = ""
     @State private var selectedId: String?
+    /// Role choices the stored library can satisfy; empty hides the filter.
+    @State private var roleOptions: [ArtistRoleFilter] = []
     @State private var model = LibraryListModel<LibraryRowSnapshot>(cacheKey: "artists") { request in
         await ArtistsView.fetchPage(request)
     }
 
     private var sort: LibrarySortOption { settings.librarySort.artists }
+
+    /// The saved role falls back to everyone until the library has roles to match.
+    private var role: ArtistRoleFilter { settings.librarySort.artistRole.effective(in: roleOptions) }
 
     var body: some View {
         IndexedEntityTableView(
@@ -30,7 +35,7 @@ struct ArtistsView: View {
             makeContextMenu: artistContextMenu(for:)
         )
         .verodromeScreenBackground()
-        .navigationTitle("Artists")
+        .navigationTitle(role.displayName)
         .searchable(text: $searchText, prompt: "Filter artists")
         .debouncedSearch(text: $searchText) { newValue in
             debouncedSearch = newValue
@@ -42,19 +47,27 @@ struct ArtistsView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 LibrarySortMenu(
                     selection: $settings.librarySort.artists,
-                    options: LibrarySortOption.titleOptions
+                    options: LibrarySortOption.titleOptions,
+                    artistRole: $settings.librarySort.artistRole,
+                    artistRoleOptions: roleOptions
                 )
             }
         }
         .perfAppear("Artists", details: "rows=\(model.rowCount) search=\(searchText.isEmpty ? "off" : "on")")
-        .task(id: LibraryReloadKey(search: debouncedSearch, sort: sort, isSyncing: librarySync.isSyncing)) {
-            await model.load(search: debouncedSearch, sort: sort)
+        .task(id: LibraryReloadKey(
+            search: debouncedSearch,
+            sort: sort,
+            isSyncing: librarySync.isSyncing,
+            roleFilter: settings.librarySort.artistRole.rawValue
+        )) {
+            roleOptions = await Self.loadRoleOptions()
+            await model.load(search: debouncedSearch, sort: sort, roleFilter: role.storedToken)
             if await LibraryCountRepair.repairArtistCounts() {
-                await model.load(search: debouncedSearch, sort: sort)
+                await model.load(search: debouncedSearch, sort: sort, roleFilter: role.storedToken)
             }
         }
         .refreshable {
-            await model.load(search: debouncedSearch, sort: sort)
+            await model.load(search: debouncedSearch, sort: sort, roleFilter: role.storedToken)
         }
     }
 
@@ -126,6 +139,22 @@ struct ArtistsView: View {
         }
     }
 
+    /// Roles held by anyone in the stored library, read off the main actor.
+    private static func loadRoleOptions() async -> [ArtistRoleFilter] {
+        let stored = try? await PersistentStorage.shared.backgroundActor.perform { context in
+            var descriptor = FetchDescriptor<Artist>(predicate: #Predicate<Artist> { $0.rolesRaw != "" })
+            descriptor.propertiesToFetch = [\.rolesRaw]
+            var roles = Set<String>()
+            for artist in try context.fetch(descriptor) {
+                for role in artist.rolesRaw.split(separator: "|") {
+                    roles.insert(String(role))
+                }
+            }
+            return roles
+        }
+        return ArtistRoleFilter.available(in: stored ?? [])
+    }
+
     /// Fetch + map + section off the main actor so opening Artists stays responsive.
     private static func fetchPage(_ request: LibraryFetchRequest) async -> LibraryListPage<LibraryRowSnapshot> {
         do {
@@ -166,6 +195,9 @@ struct ArtistsView: View {
     /// The letter range is bounded to ASCII because `sortName` is case-folded, and
     /// anything folding above "z" sections as "?" and renders with the symbols.
     private static func predicate(for request: LibraryFetchRequest) -> Predicate<Artist>? {
+        if let role = request.roleFilter {
+            return predicate(for: request, role: role)
+        }
         if request.isHeadPass {
             guard request.sort.isAlphabetical else { return nil }
             if request.sort.showsSymbolsFirst {
@@ -176,5 +208,20 @@ struct ArtistsView: View {
         let search = request.search
         guard !search.isEmpty else { return nil }
         return #Predicate<Artist> { $0.name.localizedStandardContains(search) }
+    }
+
+    /// The same shapes as above, each also requiring the role token.
+    private static func predicate(for request: LibraryFetchRequest, role: String) -> Predicate<Artist> {
+        if request.isHeadPass, request.sort.isAlphabetical {
+            if request.sort.showsSymbolsFirst {
+                return #Predicate<Artist> { $0.rolesRaw.contains(role) && $0.sortName < "a" }
+            }
+            return #Predicate<Artist> { $0.rolesRaw.contains(role) && $0.sortName >= "a" && $0.sortName < "{" }
+        }
+        let search = request.search
+        if !request.isHeadPass, !search.isEmpty {
+            return #Predicate<Artist> { $0.rolesRaw.contains(role) && $0.name.localizedStandardContains(search) }
+        }
+        return #Predicate<Artist> { $0.rolesRaw.contains(role) }
     }
 }

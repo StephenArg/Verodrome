@@ -276,8 +276,12 @@ struct ArtistDetailView: View {
         artistAlbums = ArtistDiscography.albums(of: artist)
 
         // Only the artist relationship — merging every album's songs faults the whole
-        // discography on each reload while a background fill is running.
-        artistSongs = ArtistDiscography.ordered(artist.songs, albums: artistAlbums)
+        // discography on each reload while a background fill is running. A credit-only
+        // artist has none, so their credited tracks stand in.
+        let ownSongs = ArtistDiscography.isCreditOnly(artist)
+            ? ArtistDiscography.creditedSongs(of: artist)
+            : artist.songs
+        artistSongs = ArtistDiscography.ordered(ownSongs, albums: artistAlbums)
     }
 
     private var displayedArtistSongs: [Song] {

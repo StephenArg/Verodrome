@@ -124,6 +124,11 @@ public final class Artist {
     public var rating: Int
     public var artworkToken: String?
     public var updatedAt: Date
+    /// Navidrome participant roles this artist holds anywhere in the library, stored as
+    /// `|albumartist|composer|` so a store predicate can match one with `contains`.
+    /// Empty when the server doesn't report roles. Default is required for lightweight
+    /// migration of existing stores.
+    public var rolesRaw: String = ""
 
     public var account: Account?
 
@@ -324,6 +329,10 @@ public final class Song {
     /// lightweight migration of existing stores.
     public var lyricsExplicitStatusRaw: Int = 0
     public var lyricsExplicitCheckedAt: Date? = nil
+    /// Remote ids of every artist credited on the track in any role, as `|id1|id2|`.
+    /// Lets an artist known only as, say, a composer find their songs, since `artist`
+    /// holds just the primary one. Empty when the server doesn't report participants.
+    public var creditsRaw: String = ""
 
     public var account: Account?
     public var artist: Artist?

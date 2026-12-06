@@ -79,29 +79,37 @@ struct DetailHeader<Accessory: View>: View {
         tint ?? ArtworkTint(hue: 0, saturation: 0)
     }
 
-    @ViewBuilder
+    /// Natural width when the line fits; otherwise the name and suffix slide inside the
+    /// header's margins. Never wider than the header, so a long credit list can't
+    /// stretch the rows (and the Play / Shuffle buttons) below it past the screen.
     private var subtitleLine: some View {
+        ViewThatFits(in: .horizontal) {
+            subtitleContent(text: Text(subtitleText).lineLimit(1))
+                .fixedSize(horizontal: true, vertical: false)
+            subtitleContent(text: MarqueeText(text: subtitleText, font: .title3, fitAlignment: .center))
+        }
+        .font(.title3)
+        .foregroundStyle(.secondary)
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 8)
+    }
+
+    private var subtitleText: String {
+        subtitle + (subtitleSuffix ?? "")
+    }
+
+    @ViewBuilder
+    private func subtitleContent<Label: View>(text: Label) -> some View {
         HStack(spacing: 0) {
             if showsExplicitBadge {
                 ExplicitBadge()
                     .padding(.trailing, 6)
             }
             if let onArtistTap {
-                Button(action: onArtistTap) {
-                    Text(subtitle)
-                        .font(.title3)
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
+                Button(action: onArtistTap) { text }
+                    .buttonStyle(.plain)
             } else {
-                Text(subtitle)
-                    .font(.title3)
-                    .foregroundStyle(.secondary)
-            }
-            if let subtitleSuffix, !subtitleSuffix.isEmpty {
-                Text(subtitleSuffix)
-                    .font(.title3)
-                    .foregroundStyle(.secondary)
+                text
             }
             if let favorite {
                 Button(action: favorite.toggle) {
@@ -125,9 +133,6 @@ struct DetailHeader<Accessory: View>: View {
                 )
             }
         }
-        .fixedSize(horizontal: true, vertical: false)
-        .frame(maxWidth: .infinity)
-        .multilineTextAlignment(.center)
     }
 
     private var pullDistance: CGFloat { max(0, -scrollY) }
