@@ -857,11 +857,16 @@ public enum ArtistRoleFilter: String, Codable, Sendable, CaseIterable, Identifia
         }
     }
 
-    /// The Artists screen's title. The default (album artists) is just "Artists", the
-    /// way most libraries mean it; the menu still names it "Album Artists" so the
-    /// choice is clear next to "All Artists".
-    public var screenTitle: String {
-        self == .albumArtists ? "Artists" : displayName
+    /// The Artists screen's title for this choice, given the roles the library offers.
+    ///
+    /// The default (album artists) is just "Artists", the way most libraries mean it; the
+    /// menu still names it "Album Artists" so the choice is clear next to "All Artists".
+    /// A library with no roles has no filter at all, so its one list is plain "Artists"
+    /// too, not "All Artists".
+    public func screenTitle(in available: [ArtistRoleFilter]) -> String {
+        guard !available.isEmpty else { return "Artists" }
+        let applied = effective(in: available)
+        return applied == .albumArtists ? "Artists" : applied.displayName
     }
 
     /// The `Artist.rolesRaw` fragment that marks this role. Nil for `.all`.

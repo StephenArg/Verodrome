@@ -10,6 +10,7 @@ struct AccountMenuView: View {
     @State private var showLogoutConfirm = false
     @State private var accountPendingRemoval: StoredAccount?
     @State private var showAddAccount = false
+    @State private var showAvatarPicker = false
     @State private var isSwitching = false
 
     private var accounts: [StoredAccount] { account.allAccounts() }
@@ -41,6 +42,21 @@ struct AccountMenuView: View {
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 8)
+
+                Button {
+                    showAvatarPicker = true
+                } label: {
+                    HStack {
+                        Label("Account Picture", systemImage: "person.crop.circle")
+                            .font(.body)
+                        Spacer(minLength: 12)
+                        AccountAvatarView(size: 28)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
 
                 HStack {
                     Label("Accent Color", systemImage: "paintpalette")
@@ -76,7 +92,9 @@ struct AccountMenuView: View {
             .buttonStyle(.plain)
             .padding(.bottom, 8)
         }
-        .frame(minWidth: 280, idealWidth: 300)
+        // Wide enough for the longest row, "Auto-download Newest" and its switch, to
+        // stay on one line.
+        .frame(minWidth: 300, idealWidth: 340)
         .disabled(isSwitching)
         .confirmationDialog("Log out of Verodrome?", isPresented: $showLogoutConfirm) {
             Button("Log Out", role: .destructive) {
@@ -108,6 +126,9 @@ struct AccountMenuView: View {
                         }
                     }
             }
+        }
+        .sheet(isPresented: $showAvatarPicker) {
+            AccountAvatarPickerView()
         }
     }
 
@@ -199,23 +220,17 @@ struct AccountMenuView: View {
     }
 }
 
-/// Leading Home control — circle with a person silhouette; opens the account menu.
+/// Leading Home control — the active account's picture in a circle; opens the account menu.
 struct HomeAccountButton: View {
-    @EnvironmentObject private var themeManager: ThemeManager
     @State private var showMenu = false
 
     var body: some View {
         Button {
             showMenu = true
         } label: {
-            Image(systemName: "person.fill")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(themeManager.accentColor)
-                .frame(width: 30, height: 30)
-                .background(Circle().fill(Color(uiColor: .secondarySystemFill)))
-                .overlay {
-                    Circle().strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
-                }
+            // Large enough to nearly fill the toolbar's own button shape, so the picture
+            // isn't a small dot inside a wide ring.
+            AccountAvatarView(size: 36)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Accounts")

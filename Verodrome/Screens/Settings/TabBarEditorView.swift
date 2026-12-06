@@ -29,7 +29,10 @@ struct TabBarEditorView: View {
 
             if !hiddenTabs.isEmpty {
                 Section("Available Tabs") {
-                    ForEach(hiddenTabs) { tab in
+                    // Its own identity, not the tab's: with a shared one the list moves the
+                    // row up into Visible Tabs as it is, and it arrives without the remove
+                    // and drag controls.
+                    ForEach(hiddenTabs, id: \.availableRowID) { tab in
                         Button {
                             guard canAdd else { return }
                             settings.enabledRootTabs.append(tab)
@@ -80,4 +83,8 @@ struct TabBarEditorView: View {
             count + (RootTabItem.settingsAccessTabs.contains(tab) ? 1 : 0)
         }
     }
+}
+
+private extension RootTabItem {
+    var availableRowID: String { "available.\(rawValue)" }
 }

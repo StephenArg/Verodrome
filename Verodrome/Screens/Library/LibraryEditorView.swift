@@ -26,7 +26,10 @@ struct LibraryEditorView: View {
 
             if !hiddenCategories.isEmpty {
                 Section("Hidden Categories") {
-                    ForEach(hiddenCategories) { category in
+                    // Its own identity, not the category's: with a shared one the list moves
+                    // the row up into Visible Categories as it is, and it arrives without the
+                    // remove and drag controls.
+                    ForEach(hiddenCategories, id: \.hiddenRowID) { category in
                         Button {
                             settings.enabledLibraryCategories.append(category)
                             settings.save()
@@ -58,4 +61,8 @@ struct LibraryEditorView: View {
         settings.enabledLibraryCategories = LibraryCategory.normalized(next)
         settings.save()
     }
+}
+
+private extension LibraryCategory {
+    var hiddenRowID: String { "hidden.\(rawValue)" }
 }

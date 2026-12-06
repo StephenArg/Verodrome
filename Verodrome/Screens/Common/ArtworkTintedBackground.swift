@@ -148,6 +148,20 @@ extension ArtworkTint {
     }
 }
 
+// MARK: - Mini player
+
+extension ArtworkTint {
+    /// Fill for the now-playing card: the cover's hue as a deep, saturated slab that
+    /// white labels stay readable on, whatever the appearance behind it.
+    func miniPlayerFill(for scheme: ColorScheme) -> Color {
+        guard !isNeutral else {
+            return Color(hue: 0, saturation: 0, brightness: scheme == .dark ? 0.17 : 0.24)
+        }
+        let clamped = min(max(saturation, 0.35), 0.85)
+        return Color(hue: hue, saturation: clamped, brightness: scheme == .dark ? 0.36 : 0.42)
+    }
+}
+
 extension Color {
     /// Black or white, whichever has the higher WCAG contrast ratio against the
     /// receiver. Artwork hues range from near-black navies to bright yellows, so

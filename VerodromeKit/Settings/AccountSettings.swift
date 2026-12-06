@@ -30,6 +30,9 @@ public struct AccountSettings: Codable, Equatable, Sendable {
     /// pre-0.64 marker seed). Comparing its epoch to the live `serverVersion`
     /// decides whether to run the 0.64 ID check again.
     public var canonicalIdsVerifiedAtVersion: String?
+    /// The picture on the Accounts button, as `AccountAvatar.storageId`. Nil until the
+    /// account is first shown; `SettingsStore.avatar(for:)` picks one then.
+    public var avatarId: String?
 
     public init(
         credentials: AccountCredentials = AccountCredentials(),
@@ -40,7 +43,8 @@ public struct AccountSettings: Codable, Equatable, Sendable {
         apiType: ApiType = .notDetected,
         serverTypeName: String? = nil,
         serverVersion: String? = nil,
-        canonicalIdsVerifiedAtVersion: String? = nil
+        canonicalIdsVerifiedAtVersion: String? = nil,
+        avatarId: String? = nil
     ) {
         self.credentials = credentials
         self.themeColorHex = themeColorHex
@@ -51,6 +55,7 @@ public struct AccountSettings: Codable, Equatable, Sendable {
         self.serverTypeName = serverTypeName
         self.serverVersion = serverVersion
         self.canonicalIdsVerifiedAtVersion = canonicalIdsVerifiedAtVersion
+        self.avatarId = avatarId
     }
 
     public static let `default` = AccountSettings()
@@ -65,6 +70,7 @@ public struct AccountSettings: Codable, Equatable, Sendable {
         case serverTypeName
         case serverVersion
         case canonicalIdsVerifiedAtVersion
+        case avatarId
     }
 
     public init(from decoder: Decoder) throws {
@@ -78,6 +84,7 @@ public struct AccountSettings: Codable, Equatable, Sendable {
         serverTypeName = try c.decodeIfPresent(String.self, forKey: .serverTypeName)
         serverVersion = try c.decodeIfPresent(String.self, forKey: .serverVersion)
         canonicalIdsVerifiedAtVersion = try c.decodeIfPresent(String.self, forKey: .canonicalIdsVerifiedAtVersion)
+        avatarId = try c.decodeIfPresent(String.self, forKey: .avatarId)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -91,5 +98,6 @@ public struct AccountSettings: Codable, Equatable, Sendable {
         try c.encodeIfPresent(serverTypeName, forKey: .serverTypeName)
         try c.encodeIfPresent(serverVersion, forKey: .serverVersion)
         try c.encodeIfPresent(canonicalIdsVerifiedAtVersion, forKey: .canonicalIdsVerifiedAtVersion)
+        try c.encodeIfPresent(avatarId, forKey: .avatarId)
     }
 }

@@ -1722,19 +1722,28 @@ private enum BottomPanel: Identifiable {
     var id: Int { hashValue }
 }
 
-/// The player's playlist membership sheet. Its own view so the detent starts over at the
-/// short height on every presentation.
-private struct AddToPlaylistSheet: View {
+/// The playlist membership sheet, as the full player and the mini player present it.
+/// Its own view so the detent starts over at the short height on every presentation.
+struct AddToPlaylistSheet: View {
     let song: Song
 
-    /// Opens below the halfway mark so more of the player stays in view.
-    private static let compactDetent = PresentationDetent.fraction(0.4)
+    /// The short height the sheet opens at.
+    private let compactDetent: PresentationDetent
 
-    @State private var detent = Self.compactDetent
+    @State private var detent: PresentationDetent
     /// Room below the last row so it can scroll clear of the bottom Done.
     @ScaledMetric(relativeTo: .headline) private var doneClearance: CGFloat = 72
     @EnvironmentObject private var themeManager: ThemeManager
     @Environment(\.dismiss) private var dismiss
+
+    /// - Parameter compactFraction: how far up the screen the sheet opens. The full
+    ///   player's default stays below the halfway mark so more of the player is in view.
+    init(song: Song, compactFraction: CGFloat = 0.4) {
+        self.song = song
+        let compact = PresentationDetent.fraction(compactFraction)
+        compactDetent = compact
+        _detent = State(initialValue: compact)
+    }
 
     var body: some View {
         PlaylistMembershipView(song: song)
@@ -1753,7 +1762,7 @@ private struct AddToPlaylistSheet: View {
             // only settled back to it, and dismissing took a second, longer drag. Without
             // it the sheet dismisses like any full-height one.
             .presentationDetents(
-                detent == .large ? [.large] : [Self.compactDetent, .large],
+                detent == .large ? [.large] : [compactDetent, .large],
                 selection: $detent
             )
             // A swipe anywhere on the list grows the sheet to full height before the
