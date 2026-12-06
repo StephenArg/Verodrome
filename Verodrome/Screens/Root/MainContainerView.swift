@@ -15,11 +15,11 @@ struct MainContainerView: View {
                 }
             }
 
-            // iPhone iOS 26+: mini player lives in tabViewBottomAccessory.
-            // iPad / older iOS: floating chrome bar overlay.
-            if usesOverlayMiniPlayer {
+            // iPhone: the now-playing card is part of `RootTabView`'s bottom bar.
+            // iPad: there is no tab row, so the card floats over the split view.
+            if horizontalSizeClass == .regular {
                 MiniPlayerContainerView()
-                    .padding(.horizontal, horizontalSizeClass == .regular ? 16 : 0)
+                    .padding(.horizontal, 16)
             }
         }
         .background(PopupPlayerPresentation())
@@ -34,11 +34,5 @@ struct MainContainerView: View {
             ShareActions.shared.reset()
             Task { await ShareActions.shared.capabilities() }
         }
-    }
-
-    private var usesOverlayMiniPlayer: Bool {
-        if horizontalSizeClass == .regular { return true }
-        if #available(iOS 26.1, *) { return false }
-        return true
     }
 }

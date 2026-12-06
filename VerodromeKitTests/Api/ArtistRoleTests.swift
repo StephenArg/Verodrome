@@ -72,6 +72,18 @@ final class ArtistRoleTests: XCTestCase {
         XCTAssertEqual(ArtistRoleFilter.albumArtists.effective(in: []), .all)
     }
 
+    func testScreenTitleIsPlainArtistsUnlessAFilterNarrowsOrWidensIt() {
+        let options = ArtistRoleFilter.available(in: ["albumartist", "composer"])
+        XCTAssertEqual(ArtistRoleFilter.albumArtists.screenTitle(in: options), "Artists")
+        XCTAssertEqual(ArtistRoleFilter.all.screenTitle(in: options), "All Artists")
+        XCTAssertEqual(ArtistRoleFilter.composers.screenTitle(in: options), "Composers")
+        // A role the library doesn't carry shows everyone, and says so.
+        XCTAssertEqual(ArtistRoleFilter.lyricists.screenTitle(in: options), "All Artists")
+        // No roles at all (Ampache, plain Subsonic): there is no filter to name.
+        XCTAssertEqual(ArtistRoleFilter.albumArtists.screenTitle(in: []), "Artists")
+        XCTAssertEqual(ArtistRoleFilter.all.screenTitle(in: []), "Artists")
+    }
+
     func testSortSelectionDefaultsToAlbumArtistsWhenKeyIsMissing() throws {
         let legacy = Data(#"{"artists":"titleAZ"}"#.utf8)
         let decoded = try JSONDecoder().decode(LibrarySortSelection.self, from: legacy)

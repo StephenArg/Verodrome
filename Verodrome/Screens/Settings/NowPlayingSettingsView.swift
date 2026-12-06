@@ -59,7 +59,7 @@ struct NowPlayingSettingsView: View {
             } header: {
                 Text("Background")
             } footer: {
-                Text("Tints the full-screen player with the current cover's colors.")
+                Text("Tints the full-screen player and the mini player with the current cover's colors.")
             }
         }
         .verodromePlainList()

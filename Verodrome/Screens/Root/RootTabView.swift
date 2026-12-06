@@ -2,10 +2,12 @@ import SwiftUI
 import VerodromeKit
 
 struct RootTabView: View {
-    @EnvironmentObject private var nowPlaying: NowPlayingModel
     @EnvironmentObject private var settings: SettingsStore
     @EnvironmentObject private var account: AccountStore
     @State private var selection: RootTabItem = .home
+    /// Measured height of the bottom bar, which every tab keeps clear at its foot.
+    @State private var barHeight: CGFloat = RootBottomBar.tabRowHeight
+    @State private var keyboardCoversBar = false
 
     var body: some View {
         tabRoot
@@ -20,29 +22,51 @@ struct RootTabView: View {
 
     @ViewBuilder
     private var tabRoot: some View {
-        // Keep a stable TabView identity so add/remove/reorder only updates the
-        // tab bar — NavigationStacks and the selected tab stay put.
-        let tabs = TabView(selection: $selection) {
-            ForEach(settings.enabledRootTabs) { tab in
-                tabContent(for: tab)
-                    .tabItem {
-                        Label(title(for: tab), systemImage: tab.systemImage)
-                    }
-                    .tag(tab)
+        ZStack(alignment: .bottom) {
+            // Keep a stable TabView identity so add/remove/reorder only updates the
+            // tab row — NavigationStacks and the selected tab stay put.
+            //
+            // The TabView still owns the tabs (their state, and `onAppear` on every
+            // switch); only its bar is replaced, by `RootBottomBar` below.
+            TabView(selection: $selection) {
+                ForEach(settings.enabledRootTabs) { tab in
+                    tabContent(for: tab)
+                        .toolbar(.hidden, for: .tabBar)
+                        .tabItem {
+                            Label(title(for: tab), systemImage: tab.systemImage)
+                        }
+                        .tag(tab)
+                }
             }
-        }
+            // A little more than the bar itself, so a list's last row isn't flush
+            // against the card.
+            .background(RootTabBottomInset(height: barHeight + 8))
 
-        if #available(iOS 26.1, *) {
-            tabs
-                .tabBarMinimizeBehavior(.onScrollDown)
-                .tabViewBottomAccessory(isEnabled: nowPlaying.currentItem != nil) {
-                    MiniPlayerBar(drawsChrome: false)
-                }
-        } else {
-            tabs
-                .safeAreaInset(edge: .bottom) {
-                    Color.clear.frame(height: VerodromeTheme.miniPlayerHeight + 16)
-                }
+            // The spacer gives the bar a frame to sit at the bottom of once that frame
+            // stops shrinking for the keyboard; the bar stays put and gets covered, as a
+            // system tab bar does. It also fades out, because the keyboard is see-through
+            // and the card's color would otherwise glow between the keys.
+            VStack(spacing: 0) {
+                Spacer(minLength: 0)
+                RootBottomBar(
+                    tabs: settings.enabledRootTabs,
+                    selection: $selection,
+                    title: title(for:)
+                )
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { barHeight = $0 }
+            }
+            .ignoresSafeArea(.keyboard, edges: .bottom)
+            .opacity(keyboardCoversBar ? 0 : 1)
+            .animation(.easeOut(duration: 0.2), value: keyboardCoversBar)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { note in
+            // A hardware keyboard still posts these, for a strip too short to cover anything.
+            guard let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
+            let screen = UIScreen.main.bounds
+            keyboardCoversBar = frame.minY < screen.maxY && frame.height > 120
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+            keyboardCoversBar = false
         }
     }
 

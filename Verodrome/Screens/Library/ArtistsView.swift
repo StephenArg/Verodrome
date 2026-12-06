@@ -35,7 +35,7 @@ struct ArtistsView: View {
             makeContextMenu: artistContextMenu(for:)
         )
         .verodromeScreenBackground()
-        .navigationTitle(role.screenTitle)
+        .navigationTitle(settings.librarySort.artistRole.screenTitle(in: roleOptions))
         .searchable(text: $searchText, prompt: "Filter artists")
         .debouncedSearch(text: $searchText) { newValue in
             debouncedSearch = newValue

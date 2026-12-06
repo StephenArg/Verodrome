@@ -640,6 +640,45 @@ public final class SettingsStore: ObservableObject {
         Keys.accountSettingsPrefix + accountKey.storageKey
     }
 
+    // MARK: - Account picture
+
+    /// The account's picture. An account that has never had one is given one of the
+    /// built-in photos at random, and keeps it from then on.
+    public func avatar(for accountKey: AccountInfo.Key) -> AccountAvatar {
+        var generator = SystemRandomNumberGenerator()
+        return avatar(for: accountKey, using: &generator)
+    }
+
+    public func avatar<Generator: RandomNumberGenerator>(
+        for accountKey: AccountInfo.Key,
+        using generator: inout Generator
+    ) -> AccountAvatar {
+        if let stored = loadAccountSettings(for: accountKey).avatarId,
+           let avatar = AccountAvatar(storageId: stored) {
+            return avatar
+        }
+        return assignRandomAvatar(for: accountKey, using: &generator)
+    }
+
+    /// Replaces the account's picture with a built-in photo chosen at random.
+    @discardableResult
+    public func assignRandomAvatar<Generator: RandomNumberGenerator>(
+        for accountKey: AccountInfo.Key,
+        using generator: inout Generator
+    ) -> AccountAvatar {
+        let chosen = AccountAvatar.builtIn(BuiltInAvatar.random(using: &generator))
+        setAvatar(chosen, for: accountKey)
+        return chosen
+    }
+
+    public func setAvatar(_ avatar: AccountAvatar, for accountKey: AccountInfo.Key) {
+        var settings = loadAccountSettings(for: accountKey)
+        settings.avatarId = avatar.storageId
+        // Not through `saveAccountSettings`, which also applies the saved account's artwork
+        // and Home choices to the running app: wrong when it isn't the active account.
+        save(key: accountSettingsKey(for: accountKey), value: settings)
+    }
+
     private func loadSnapshot() {
         if let snapshot: Snapshot = loadOptional(key: Keys.snapshot) {
             themePreference = snapshot.themePreference

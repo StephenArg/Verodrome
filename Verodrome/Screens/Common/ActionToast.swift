@@ -133,6 +133,15 @@ private final class ActionToastCenter {
 private struct ActionToastBanner: View {
     let message: String
     var visible: Bool
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+
+    /// Clear of the bottom chrome under it: the tab row and card on iPhone, the
+    /// floating card alone on iPad.
+    private var bottomClearance: CGFloat {
+        horizontalSizeClass == .regular
+            ? VerodromeTheme.miniPlayerHeight + 20
+            : RootBottomBar.heightWithPlayer + 12
+    }
 
     var body: some View {
         VStack {
@@ -149,7 +158,7 @@ private struct ActionToastBanner: View {
                 .animation(.easeOut(duration: 0.22), value: visible)
                 // Sit above the mini player when it is showing; still fine in the
                 // full-player sheet where that chrome is hidden.
-                .padding(.bottom, VerodromeTheme.miniPlayerHeight + 20)
+                .padding(.bottom, bottomClearance)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .allowsHitTesting(false)
