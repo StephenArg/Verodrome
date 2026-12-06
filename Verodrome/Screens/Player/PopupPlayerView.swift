@@ -302,7 +302,14 @@ struct PopupPlayerView: View {
                     ? { player.beginHoldSpeed($0) } : nil,
                 onHoldSpeedEnd: heroHoldSpeedEnabled && !showingLyrics
                     ? { player.endHoldSpeed() } : nil,
-                onDoubleTap: { toggleLyrics() }
+                onDoubleTap: { handleHeroDoubleTap() },
+                visualizer: settings.visualizer.showsInArtworkSlot
+                    ? ArtworkVisualizer(
+                        styles: settings.visualizer.styles,
+                        isRunning: visualizerVisible && player.isPlaying,
+                        palette: VisualizerPalette(settings: settings.visualizer, accent: themeManager.accentColor)
+                    )
+                    : nil
             )
             // Slide / scale with the crossfade so double-tap feels like the cover
             // gives way to lyrics (and the reverse when lyrics close).
@@ -310,16 +317,14 @@ struct PopupPlayerView: View {
             .opacity(showingLyrics ? 0 : 1)
             .scaleEffect(showingLyrics ? 0.96 : 1, anchor: .center)
             .allowsHitTesting(!showingLyrics)
-            .accessibilityHint(
-                "Double tap to \(settings.showLyricsInPlayer ? "hide" : "show") lyrics"
-            )
+            .accessibilityHint(heroDoubleTapHint)
 
             // Only mounted while the user wants lyrics, so the playback clock isn't
             // redrawing an invisible lyric list four times a second.
             if settings.showLyricsInPlayer {
                 SyncedLyricsView(
                     onDoubleTap: {
-                        toggleLyrics()
+                        handleHeroDoubleTap()
                     },
                     onHoldSpeedStart: heroHoldSpeedEnabled && showingLyrics
                         ? { player.beginHoldSpeed($0) } : nil,
@@ -339,6 +344,31 @@ struct PopupPlayerView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .animation(.easeInOut(duration: 0.28), value: showingLyrics)
+        // The engine only copies audio out for the animation while one can be seen.
+        // Going to an album or artist page from here counts as leaving, like closing.
+        .onAppear { player.setVisualizerActive(visualizerVisible) }
+        .onDisappear { player.setVisualizerActive(false) }
+        .onChange(of: visualizerVisible) { _, visible in
+            player.setVisualizerActive(visible)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
+            player.setVisualizerActive(false)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
+            player.setVisualizerActive(visualizerVisible)
+        }
+    }
+
+    /// A sound animation is in the artwork slot and nothing is covering it.
+    private var visualizerVisible: Bool {
+        settings.visualizer.showsInArtworkSlot && !showingLyrics && player.currentItem != nil
+    }
+
+    private var heroDoubleTapHint: String {
+        if settings.visualizer.takesDoubleTap {
+            return "Double tap to \(settings.visualizer.isRevealed ? "hide" : "show") the sound animation"
+        }
+        return "Double tap to \(settings.showLyricsInPlayer ? "hide" : "show") lyrics"
     }
 
     private static func artworkPeek(_ item: QueueItem) -> ArtworkPeek {
@@ -389,6 +419,26 @@ struct PopupPlayerView: View {
         return PlaybackSpeed.isEqual(player.playbackSpeed, 1)
             ? .primary
             : themeManager.accentColor
+    }
+
+    /// Double tap on the artwork or the lyrics. It belongs to lyrics, unless the user
+    /// gave it to the sound animation: then lyrics give way to the animation, and from
+    /// there it goes back and forth between the animation and the cover. The lyrics
+    /// button still opens lyrics either way.
+    private func handleHeroDoubleTap() {
+        guard settings.visualizer.takesDoubleTap else {
+            toggleLyrics()
+            return
+        }
+        withAnimation(.easeInOut(duration: 0.28)) {
+            if showingLyrics {
+                settings.showLyricsInPlayer = false
+                settings.visualizer.isRevealed = true
+            } else {
+                settings.visualizer.isRevealed.toggle()
+            }
+        }
+        settings.save()
     }
 
     private func toggleLyrics() {

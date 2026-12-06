@@ -30,6 +30,7 @@ public struct UserSettings: Codable, Equatable, Sendable {
     public var lyricsArtworkHold: LyricsArtworkHold
     /// Whether the full-screen player takes its background from the cover's colors.
     public var changingColorsInPlayer: Bool
+    public var visualizer: VisualizerSettings
     public var showRatingStars: Bool
     public var showSongInfo: Bool
     /// Last.fm popular tracks on artist pages, when the library has enough of them.
@@ -72,6 +73,7 @@ public struct UserSettings: Codable, Equatable, Sendable {
         showLyricsInPlayer: Bool = false,
         lyricsArtworkHold: LyricsArtworkHold = .default,
         changingColorsInPlayer: Bool = true,
+        visualizer: VisualizerSettings = .default,
         showRatingStars: Bool = true,
         showSongInfo: Bool = false,
         showArtistTopSongs: Bool = true,
@@ -107,6 +109,7 @@ public struct UserSettings: Codable, Equatable, Sendable {
         self.showLyricsInPlayer = showLyricsInPlayer
         self.lyricsArtworkHold = lyricsArtworkHold
         self.changingColorsInPlayer = changingColorsInPlayer
+        self.visualizer = visualizer
         self.showRatingStars = showRatingStars
         self.showSongInfo = showSongInfo
         self.showArtistTopSongs = showArtistTopSongs
@@ -172,6 +175,7 @@ public struct UserSettings: Codable, Equatable, Sendable {
         case showLyricsInPlayer
         case lyricsArtworkHold
         case changingColorsInPlayer
+        case visualizer
         case showRatingStars
         case showSongInfo
         case showArtistTopSongs
@@ -225,6 +229,7 @@ public struct UserSettings: Codable, Equatable, Sendable {
         showLyricsInPlayer = try c.decodeIfPresent(Bool.self, forKey: .showLyricsInPlayer) ?? false
         lyricsArtworkHold = try c.decodeIfPresent(LyricsArtworkHold.self, forKey: .lyricsArtworkHold) ?? .default
         changingColorsInPlayer = try c.decodeIfPresent(Bool.self, forKey: .changingColorsInPlayer) ?? true
+        visualizer = try c.decodeIfPresent(VisualizerSettings.self, forKey: .visualizer) ?? .default
         showRatingStars = try c.decodeIfPresent(Bool.self, forKey: .showRatingStars) ?? true
         showSongInfo = try c.decodeIfPresent(Bool.self, forKey: .showSongInfo) ?? false
         showArtistTopSongs = try c.decodeIfPresent(Bool.self, forKey: .showArtistTopSongs) ?? true
@@ -267,6 +272,7 @@ public struct UserSettings: Codable, Equatable, Sendable {
         try c.encode(showLyricsInPlayer, forKey: .showLyricsInPlayer)
         try c.encode(lyricsArtworkHold, forKey: .lyricsArtworkHold)
         try c.encode(changingColorsInPlayer, forKey: .changingColorsInPlayer)
+        try c.encode(visualizer, forKey: .visualizer)
         try c.encode(showRatingStars, forKey: .showRatingStars)
         try c.encode(showSongInfo, forKey: .showSongInfo)
         try c.encode(showArtistTopSongs, forKey: .showArtistTopSongs)

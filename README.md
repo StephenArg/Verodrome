@@ -35,6 +35,7 @@ Verodrome is a native iPhone, iPad and CarPlay music player for your self-hosted
 
 - A full-screen player and a mini player. On iPad, an inspector panel beside your library shows the player controls, queue and lyrics.
 - **Gestures**: swipe the artwork to change tracks, double-tap to switch between artwork and lyrics, and hold the left or right side for 0.5× or 2× speed.
+- **Sound animations** (off by default): five animations that move with the music (bars, ring, wave, pulse and seismograph), shown in place of the artwork or on a double-tap. You choose which ones are in the mix, and whether they are drawn in white, one color of your choice, or colors that blend into one another.
 - **Mini Skips**: hold the skip buttons to jump through a track in steps of 3–30 seconds, with a short play at each stop.
 - **Playback speed** from 0.5× to 2×, or **Random** speed.
 - **Sleep timer**, up to 23 h 59 m.

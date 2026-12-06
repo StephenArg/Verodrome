@@ -8,6 +8,15 @@ struct ArtworkPeek: Equatable {
     var symbol: String
 }
 
+/// The sound animation a cover is showing in place of its picture.
+struct ArtworkVisualizer: Equatable {
+    /// The animations a track may be given.
+    var styles: Set<VisualizerStyle>
+    /// False while playback is paused or lyrics cover the artwork.
+    var isRunning: Bool
+    var palette: VisualizerPalette = .white
+}
+
 struct LargeArtworkView: View {
     var urlString: String?
     var symbol: String = "music.note"
@@ -26,6 +35,9 @@ struct LargeArtworkView: View {
     var onHoldSpeedStart: ((Float) -> Void)? = nil
     var onHoldSpeedEnd: (() -> Void)? = nil
     var onDoubleTap: (() -> Void)? = nil
+    /// Set to draw a sound animation over the cover. It rides on the cover, so swiping
+    /// between tracks, pulling down to close and holding for speed all still work.
+    var visualizer: ArtworkVisualizer? = nil
 
     /// Floor for the cover, so an extremely short layout still shows recognizable
     /// art rather than a sliver. iPad gives more of the leftover height to the
@@ -83,18 +95,18 @@ struct LargeArtworkView: View {
             let width = geo.size.width
             ZStack(alignment: .top) {
                 if leavingTrackID != nil {
-                    cover(url: leavingURL, symbol: leavingSymbol)
+                    cover(url: leavingURL, symbol: leavingSymbol, trackID: leavingTrackID)
                         .offset(x: leavingOffset)
                         .allowsHitTesting(false)
                 }
 
                 if peekingTrackID != nil {
-                    cover(url: peekingURL, symbol: peekingSymbol)
+                    cover(url: peekingURL, symbol: peekingSymbol, trackID: peekingTrackID)
                         .offset(x: peekingOffset)
                         .allowsHitTesting(false)
                 }
 
-                cover(url: shownURL, symbol: shownSymbol)
+                cover(url: shownURL, symbol: shownSymbol, trackID: shownTrackID)
                     .offset(x: shownOffset)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -369,8 +381,26 @@ struct LargeArtworkView: View {
         peekingOffset = 0
     }
 
-    private func cover(url: String?, symbol: String) -> some View {
+    private func cover(url: String?, symbol: String, trackID: String?) -> some View {
         ArtworkView.hero(url, symbol: symbol)
+            .overlay {
+                if let visualizer {
+                    VisualizerPanel(
+                        // Picked from the track, so the cover dragged in from the side
+                        // already shows the animation that track will keep.
+                        style: VisualizerStyle.pick(
+                            from: visualizer.styles,
+                            trackID: trackID,
+                            salt: VisualizerPanel.sessionSalt
+                        ),
+                        artworkToken: url,
+                        symbol: symbol,
+                        isRunning: visualizer.isRunning,
+                        palette: visualizer.palette
+                    )
+                    .transition(.opacity)
+                }
+            }
             .shadow(color: .black.opacity(0.25), radius: 24, y: 12)
             .padding(.horizontal, VerodromeTheme.playerContentHorizontalPadding)
     }
