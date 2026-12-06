@@ -284,6 +284,31 @@ private struct NativeSong: Decodable {
     let suffix: String?
     let playCount: Int?
     let rating: Int?
+    let albumArtist: String?
+    let albumArtistId: String?
+    /// 0.55+: credited artists by role. Older servers omit it.
+    let participants: [String: [NativeParticipant]]?
+
+    /// Participants as the ingester takes them. The flat artist and album artist fields
+    /// fill in their roles when the map lacks them, so a pre-0.55 server still says
+    /// who the album artists are.
+    var ingestParticipants: [String: [IngestParticipant]] {
+        var map: [String: [IngestParticipant]] = [:]
+        for (role, people) in participants ?? [:] {
+            let credited = people.compactMap { person -> IngestParticipant? in
+                guard let id = person.id, !id.isEmpty else { return nil }
+                return IngestParticipant(id: id, name: person.name ?? "")
+            }
+            if !credited.isEmpty { map[role.lowercased(), default: []] += credited }
+        }
+        func fill(_ role: String, id: String?, name: String?) {
+            guard let id, !id.isEmpty, map[role]?.contains(where: { $0.id == id }) != true else { return }
+            map[role, default: []].append(IngestParticipant(id: id, name: name ?? ""))
+        }
+        fill("albumartist", id: albumArtistId, name: albumArtist)
+        fill("artist", id: artistId, name: artist)
+        return map
+    }
 
     var ingested: IngestSong {
         IngestSong(
@@ -305,7 +330,15 @@ private struct NativeSong: Decodable {
             // ingester leaves the stored count alone. A play scrobbled on this device but
             // not yet accepted by the server would otherwise be erased by the next sync.
             playCount: playCount,
-            rating: rating
+            rating: rating,
+            participants: ingestParticipants,
+            albumArtistId: albumArtistId,
+            albumArtistName: albumArtist
         )
     }
+}
+
+private struct NativeParticipant: Decodable {
+    let id: String?
+    let name: String?
 }

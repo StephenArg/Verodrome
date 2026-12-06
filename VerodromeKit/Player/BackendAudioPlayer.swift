@@ -16,6 +16,10 @@ public final class BackendAudioPlayer: NSObject, ObservableObject {
     @Published public private(set) var sessionPlaybackRate: Float = 1
     /// When true, each new track start picks a rate from `PlaybackSpeed.randomOptions`.
     @Published public private(set) var isRandomPlaybackSpeed = false
+    /// True from a track switch (or a seek that has to wait for a download) until the
+    /// new audio actually starts. The outgoing song is paused for that stretch, so the
+    /// UI shows this instead of leaving the user wondering why nothing plays.
+    @Published public private(set) var isLoadingTrack = false
     public var isOfflineMode = false
     public var onTrackFinished: (() -> Void)?
     /// Fires when the engine starts an entry it advanced to on its own (gapless or
@@ -69,6 +73,28 @@ public final class BackendAudioPlayer: NSObject, ObservableObject {
     private var wantsStartRamp = false
     private var volumeFadeTimer: Timer?
 
+    /// The current entry is a transcode streamed straight from the server. Such streams
+    /// can't seek (the server transcodes on the fly and ignores byte ranges), so seeks
+    /// move over to the cached copy that downloads alongside.
+    private struct TranscodeStream {
+        let item: QueueItem
+        let quality: AudioTranscodeQuality
+        let maxBitrate: Int?
+        let format: StreamFormat
+        let url: String
+    }
+    private var transcodeStream: TranscodeStream?
+    /// In-flight transcode downloads into the playable cache, keyed per track and quality
+    /// so a play, a seek and a gapless preload of the same track share one transfer.
+    /// A streamed transcode's job is its `CachingStreamSource` download.
+    private var transcodeCacheTasks: [String: TranscodeCacheJob] = [:]
+    private final class TranscodeCacheJob {
+        let token = UUID()
+        var task: Task<URL, Error>!
+    }
+    /// A seek on a transcode stream waiting for its cached copy.
+    private var transcodeSeekTask: Task<Void, Never>?
+
     private static let bandFrequencies: [Float] = [
         32, 64, 125, 250, 500, 1_000, 2_000, 4_000, 8_000, 16_000
     ]
@@ -104,7 +130,8 @@ public final class BackendAudioPlayer: NSObject, ObservableObject {
     /// `.running`, so pausing a stream that never delivered a byte moves the engine to
     /// `.paused` around a dead entry, where `resume()` succeeds but stays silent.
     public var canResume: Bool {
-        streamingPlayer.state == .paused && stallDetector.hasStartedAudio
+        // While a switch is loading, the paused entry is the *outgoing* song.
+        !isLoadingTrack && streamingPlayer.state == .paused && stallDetector.hasStartedAudio
     }
 
     /// Nominally loading or playing, but the engine has not produced a single frame of
@@ -208,40 +235,73 @@ public final class BackendAudioPlayer: NSObject, ObservableObject {
         isStillCurrent: () -> Bool = { true }
     ) async throws {
         PlayTrace.mark("BackendAudioPlayer.play enter", details: "id=\(item.playableId) title=\(item.title) bitrate=\(maxBitrate.map(String.init) ?? "nil") format=\(format) startAt=\(Int(startAt))")
-        // Mute the outgoing cut immediately. The fade-in waits for first progress so a
-        // stream that is still buffering does not become audible at full volume.
+        // Silence the outgoing song now. It used to keep running muted while the next
+        // one loaded, which also let its end-of-track callback race the switch. The
+        // fade-in waits for first progress so a buffering stream isn't heard at full
+        // volume.
         cancelVolumeFade()
         wantsStartRamp = true
         streamingPlayer.volume = 0
+        transcodeSeekTask?.cancel()
+        transcodeSeekTask = nil
+        dropAbandonedTranscodeCache(keeping: item)
+        transcodeStream = nil
+        isLoadingTrack = true
+        wantsPlayback = true
+        isPlaying = true
+        if streamingPlayer.state == .playing || streamingPlayer.state == .running
+            || streamingPlayer.state == .bufferring {
+            streamingPlayer.pause()
+        }
+        // The outgoing clock stops here; give the load its own window.
+        stallDetector.reset()
         let quality = AudioTranscodeQuality.from(format: format, maxBitrate: maxBitrate)
         let url: URL
         var source = "stream"
         var cachedPlayable: (id: String, kind: PlayableRef.Kind)?
+        var streamedTranscode: TranscodeStream?
         if let direct = item.directStreamURL {
             url = direct
             source = "direct"
             PlayTrace.mark("URL resolved (direct)", details: url.absoluteString)
         } else {
             do {
-                let local = try await localPlaybackURL(
+                let resolved = try await playbackURL(
                     for: item,
                     quality: quality,
                     maxBitrate: maxBitrate,
                     format: format
                 )
-                url = local.url
-                source = local.source
-                if local.fromCache {
+                url = resolved.url
+                source = resolved.source
+                if resolved.fromCache {
                     cachedPlayable = (item.playableId, item.kind)
+                }
+                if resolved.isTranscodeStream {
+                    streamedTranscode = TranscodeStream(
+                        item: item,
+                        quality: quality,
+                        maxBitrate: maxBitrate,
+                        format: format,
+                        url: url.absoluteString
+                    )
                 }
                 PlayTrace.mark("URL resolved (\(source))", details: url.lastPathComponent)
             } catch {
+                guard isStillCurrent() else { throw error }
                 restoreVolumeAfterFailedStart()
                 throw error
             }
         }
         guard isStillCurrent() else {
             PlayTrace.mark("BackendAudioPlayer.play discarded — superseded")
+            return
+        }
+        // Paused while the URL was resolving: show the track at its position without
+        // starting the engine (see `park`), so play picks it up from there.
+        guard wantsPlayback else {
+            PlayTrace.mark("BackendAudioPlayer.play — paused during load, parking")
+            park(item: item, at: startAt)
             return
         }
         // A queued next URL from the previous track would auto-advance after this one
@@ -256,17 +316,32 @@ public final class BackendAudioPlayer: NSObject, ObservableObject {
         // finish callback (stopReason .none / .userAction) cannot advance the queue.
         ignoreFinishCallbacks = true
         currentPlayURL = url.absoluteString
-        PlayTrace.mark("streamingPlayer.play(url:) call", details: "source=\(source)")
-        streamingPlayer.play(url: url)
+        if streamedTranscode != nil {
+            // One transfer: plays as it arrives and lands in the cache when complete.
+            let streamSource = CachingStreamSource(url: url, feedQueue: streamingPlayer.sourceQueue)
+            streamSource.start()
+            installTranscodeCacheJob(for: item, quality: quality, source: streamSource)
+            PlayTrace.mark("streamingPlayer.play(source:) call", details: "source=\(source)")
+            streamingPlayer.play(
+                source: streamSource,
+                entryId: url.absoluteString,
+                format: CachingStreamSource.outputFormat
+            )
+        } else {
+            PlayTrace.mark("streamingPlayer.play(url:) call", details: "source=\(source)")
+            streamingPlayer.play(url: url)
+        }
         ignoreFinishCallbacks = false
         // Re-assert (or re-roll, in Random mode) — engine may snap back to 1× on a new URL.
         applySessionRateForNewTrack()
         duration = item.isLiveStream ? 0 : item.duration
         currentTime = pendingSeek ?? 0
         stallDetector.reset()
-        wantsPlayback = true
         isPlaying = true
         startProgressTimer()
+        if let streamedTranscode {
+            transcodeStream = streamedTranscode
+        }
         PlayTrace.mark("streamingPlayer.play returned (buffering may still be in progress)")
         // Touch cache after play starts so disk meta writes don't delay first audio.
         if let cachedPlayable {
@@ -297,24 +372,36 @@ public final class BackendAudioPlayer: NSObject, ObservableObject {
         } catch {}
     }
 
-    /// Prefer a local file (original or matching MP3 variant). When transcoding is on and
-    /// the variant is missing, download it into the cache first so seeks stay local.
+    /// What to hand the engine for an immediate play. A transcode that isn't cached yet
+    /// is streamed straight away: downloading the whole file first was what made
+    /// switching to an uncached song take seconds.
+    private func playbackURL(
+        for item: QueueItem,
+        quality: AudioTranscodeQuality,
+        maxBitrate: Int?,
+        format: StreamFormat
+    ) async throws -> (url: URL, source: String, fromCache: Bool, isTranscodeStream: Bool) {
+        if let local = try localFile(for: item, quality: quality) {
+            return (local, "cache", true, false)
+        }
+        let remote = try await urlProvider.streamURL(
+            forPlayableId: item.playableId,
+            maxBitrate: maxBitrate,
+            format: format
+        )
+        return (remote, quality == .original ? "stream" : "stream-transcode", false, quality != .original)
+    }
+
+    /// For a gapless / crossfade preload, which has time to spare: prefer a local file,
+    /// and fetch a missing transcode into the cache first so the joined track can seek.
     private func localPlaybackURL(
         for item: QueueItem,
         quality: AudioTranscodeQuality,
         maxBitrate: Int?,
         format: StreamFormat
     ) async throws -> (url: URL, source: String, fromCache: Bool) {
-        if let cached = cache.fileURL(forPlayableId: item.playableId, kind: item.kind, quality: quality) {
-            return (cached, "cache", true)
-        }
-        // Offline: fall back to any available original if the requested variant is missing.
-        if isOfflineMode {
-            if quality != .original,
-               let original = cache.fileURL(forPlayableId: item.playableId, kind: item.kind, quality: .original) {
-                return (original, "cache", true)
-            }
-            throw BackendError.network("Offline and track not cached")
+        if let local = try localFile(for: item, quality: quality) {
+            return (local, "cache", true)
         }
         if quality == .original {
             let remote = try await urlProvider.streamURL(
@@ -324,26 +411,118 @@ public final class BackendAudioPlayer: NSObject, ObservableObject {
             )
             return (remote, "stream", false)
         }
-        // Transcoded: fetch once into the playable cache, then play the file.
-        PlayTrace.mark("caching transcoded playable…", details: "quality=\(quality.rawValue)")
-        let remote = try await urlProvider.downloadURL(
-            forPlayableId: item.playableId,
+        let stored = try await transcodeCacheTask(
+            for: item,
+            quality: quality,
             maxBitrate: maxBitrate,
             format: format
-        )
-        let tempURL = try await ProgressDownloadSession().download(from: remote) { _ in }
-        let stored = try cache.storePlayable(
-            id: item.playableId,
-            kind: item.kind,
-            from: tempURL,
-            reason: .queuePrefetch,
-            quality: quality
-        )
-        PlayTrace.mark("transcoded playable cached", details: stored.lastPathComponent)
+        ).value
         return (stored, "cache-transcode", true)
     }
 
+    /// The cached file for this quality. Offline, any cached original stands in for a
+    /// missing variant; with neither, there is nothing to play.
+    private func localFile(for item: QueueItem, quality: AudioTranscodeQuality) throws -> URL? {
+        if let cached = cache.fileURL(forPlayableId: item.playableId, kind: item.kind, quality: quality) {
+            return cached
+        }
+        guard isOfflineMode else { return nil }
+        if quality != .original,
+           let original = cache.fileURL(forPlayableId: item.playableId, kind: item.kind, quality: .original) {
+            return original
+        }
+        throw BackendError.network("Offline and track not cached")
+    }
+
+    private static func transcodeCacheKey(_ item: QueueItem, _ quality: AudioTranscodeQuality) -> String {
+        "\(item.kind)|\(item.playableId)|\(quality.rawValue)"
+    }
+
+    /// Downloads a transcode into the playable cache, sharing one transfer between
+    /// everything that asks for the same track and quality.
+    private func transcodeCacheTask(
+        for item: QueueItem,
+        quality: AudioTranscodeQuality,
+        maxBitrate: Int?,
+        format: StreamFormat
+    ) -> Task<URL, Error> {
+        let key = Self.transcodeCacheKey(item, quality)
+        if let existing = transcodeCacheTasks[key] { return existing.task }
+        let job = TranscodeCacheJob()
+        let token = job.token
+        let urlProvider = self.urlProvider
+        let cache = self.cache
+        job.task = Task<URL, Error> { @MainActor [weak self] in
+            defer {
+                if self?.transcodeCacheTasks[key]?.token == token {
+                    self?.transcodeCacheTasks[key] = nil
+                }
+            }
+            PlayTrace.mark("caching transcoded playable…", details: "quality=\(quality.rawValue)")
+            let remote = try await urlProvider.downloadURL(
+                forPlayableId: item.playableId,
+                maxBitrate: maxBitrate,
+                format: format
+            )
+            let tempURL = try await ProgressDownloadSession().download(from: remote) { _ in }
+            try Task.checkCancellation()
+            let stored = try cache.storePlayable(
+                id: item.playableId,
+                kind: item.kind,
+                from: tempURL,
+                reason: .queuePrefetch,
+                quality: quality
+            )
+            PlayTrace.mark("transcoded playable cached", details: stored.lastPathComponent)
+            return stored
+        }
+        transcodeCacheTasks[key] = job
+        return job.task
+    }
+
+    /// Makes a streamed transcode's own download the cache job for its track, so a seek
+    /// or preload waits on that transfer instead of starting a second one.
+    private func installTranscodeCacheJob(
+        for item: QueueItem,
+        quality: AudioTranscodeQuality,
+        source: CachingStreamSource
+    ) {
+        let key = Self.transcodeCacheKey(item, quality)
+        transcodeCacheTasks[key]?.task.cancel()
+        let job = TranscodeCacheJob()
+        let token = job.token
+        let cache = self.cache
+        job.task = Task<URL, Error> { @MainActor [weak self] in
+            defer {
+                if self?.transcodeCacheTasks[key]?.token == token {
+                    self?.transcodeCacheTasks[key] = nil
+                }
+            }
+            let file = try await source.downloadedFile()
+            let stored = try cache.storePlayable(
+                id: item.playableId,
+                kind: item.kind,
+                from: file,
+                reason: .queuePrefetch,
+                quality: quality
+            )
+            PlayTrace.mark("streamed transcode cached", details: stored.lastPathComponent)
+            return stored
+        }
+        transcodeCacheTasks[key] = job
+    }
+
+    /// Skipping away from a streamed transcode makes its background copy pointless.
+    /// A gapless preload's download for another track is left alone.
+    private func dropAbandonedTranscodeCache(keeping item: QueueItem) {
+        guard let stream = transcodeStream, stream.item.playableId != item.playableId else { return }
+        let key = Self.transcodeCacheKey(stream.item, stream.quality)
+        transcodeCacheTasks[key]?.task.cancel()
+        transcodeCacheTasks[key] = nil
+    }
+
     public func pause() {
+        isLoadingTrack = false
         if wantsStartRamp {
             wantsStartRamp = false
             cancelVolumeFade()
@@ -356,6 +535,13 @@ public final class BackendAudioPlayer: NSObject, ObservableObject {
 
     public func resume() {
         wantsPlayback = true
+        // A seek is waiting for the transcode's cached copy; resuming the stream would
+        // play from the old position. The copy starts at the new one when it lands.
+        if transcodeSeekTask != nil {
+            isLoadingTrack = true
+            isPlaying = true
+            return
+        }
         streamingPlayer.resume()
         // Re-assert rate: some engine transitions snap back to 1×.
         streamingPlayer.rate = playbackRate
@@ -367,6 +553,10 @@ public final class BackendAudioPlayer: NSObject, ObservableObject {
 
     public func stop() {
         ignoreFinishCallbacks = true
+        isLoadingTrack = false
+        transcodeSeekTask?.cancel()
+        transcodeSeekTask = nil
+        transcodeStream = nil
         wantsPlayback = false
         wantsStartRamp = false
         cancelVolumeFade()
@@ -399,10 +589,99 @@ public final class BackendAudioPlayer: NSObject, ObservableObject {
     }
 
     public func seek(to seconds: TimeInterval) {
+        if let stream = transcodeStream, stream.url == currentPlayURL {
+            seekTranscodeStream(stream, to: seconds)
+            return
+        }
         streamingPlayer.seek(to: seconds)
         currentTime = seconds
         // The clock jumps (possibly backwards), so rebase rather than reading it as a stall.
         stallDetector.extendWindow()
+    }
+
+    /// A streamed transcode can't seek, so the jump plays the cached copy from the new
+    /// position instead, waiting for that copy (paused, with the loading state up) if it
+    /// is still downloading. Repeated seeks while waiting just move the target.
+    private func seekTranscodeStream(_ stream: TranscodeStream, to seconds: TimeInterval) {
+        currentTime = seconds
+        // Holds the target (and keeps the progress tick from overwriting the clock with
+        // the paused stream's position) until the cached copy takes over.
+        pendingSeek = seconds
+        if let file = cache.fileURL(forPlayableId: stream.item.playableId, kind: stream.item.kind, quality: stream.quality) {
+            switchToCachedTranscode(file, at: seconds)
+            return
+        }
+        guard transcodeSeekTask == nil else { return }
+        PlayTrace.mark("seek on transcode stream — waiting for cached copy", details: "at=\(Int(seconds))s")
+        if wantsPlayback {
+            isLoadingTrack = true
+            streamingPlayer.pause()
+        }
+        let download = transcodeCacheTask(
+            for: stream.item,
+            quality: stream.quality,
+            maxBitrate: stream.maxBitrate,
+            format: stream.format
+        )
+        transcodeSeekTask = Task { @MainActor [weak self] in
+            let result = await download.result
+            guard let self, !Task.isCancelled else { return }
+            self.transcodeSeekTask = nil
+            guard self.transcodeStream?.url == stream.url, self.currentPlayURL == stream.url else { return }
+            switch result {
+            case .success(let file):
+                self.switchToCachedTranscode(file, at: self.pendingSeek ?? self.currentTime)
+            case .failure(let error):
+                // No copy to seek in: carry on from where the stream was rather than
+                // leaving the user stuck on a spinner.
+                PlayTrace.error("transcode cache for seek failed", details: "\(error)")
+                self.pendingSeek = nil
+                self.stallDetector.extendWindow()
+                self.isLoadingTrack = false
+                self.currentTime = self.streamingPlayer.progress
+                if self.wantsPlayback {
+                    self.streamingPlayer.resume()
+                    self.isPlaying = true
+                }
+            }
+        }
+    }
+
+    /// Replaces the transcode stream with its cached copy at `seconds`, keeping whatever
+    /// is queued after it for a gapless join.
+    private func switchToCachedTranscode(_ file: URL, at seconds: TimeInterval) {
+        transcodeStream = nil
+        guard wantsPlayback else {
+            // Paused: nothing to start. Leave the track shown at the new position; play
+            // reloads it from there, and that load now finds the cached copy.
+            let position = seconds
+            stop()
+            currentTime = position
+            return
+        }
+        PlayTrace.mark("transcode stream → cached copy", details: "at=\(Int(seconds))s")
+        let next = pendingNextURL
+        clearPendingNext()
+        cancelVolumeFade()
+        wantsStartRamp = true
+        streamingPlayer.volume = 0
+        isLoadingTrack = true
+        pendingSeek = seconds > 1 ? seconds : nil
+        ignoreFinishCallbacks = true
+        currentPlayURL = file.absoluteString
+        streamingPlayer.play(url: file)
+        ignoreFinishCallbacks = false
+        streamingPlayer.rate = playbackRate
+        currentTime = seconds
+        stallDetector.reset()
+        isPlaying = true
+        startProgressTimer()
+        if let next {
+            pendingNextURL = next
+            if gaplessEnabled && crossfadeSeconds <= 0 {
+                streamingPlayer.queue(url: next)
+            }
+        }
     }
 
     /// Duck, seek, then ramp back up so a hold-to-scan jump does not click.
@@ -542,10 +821,19 @@ public final class BackendAudioPlayer: NSObject, ObservableObject {
         if wantsStartRamp, stallDetector.hasStartedAudio {
             beginStartRamp()
         }
+        if isLoadingTrack, stallDetector.hasStartedAudio, transcodeSeekTask == nil {
+            isLoadingTrack = false
+        }
         maybeStartCrossfade()
     }
 
     private func checkForStall(progress: Double) {
+        // Held on purpose while a seek waits for the transcode's cached copy; that can
+        // outlast the stall timeout on a slow connection without anything being wrong.
+        if transcodeSeekTask != nil {
+            stallDetector.extendWindow()
+            return
+        }
         let startedAudio = stallDetector.hasStartedAudio
         guard stallDetector.update(progress: progress, isPlaying: isPlaying) else { return }
         PlayTrace.error(
@@ -560,6 +848,8 @@ public final class BackendAudioPlayer: NSObject, ObservableObject {
     /// staying silent forever, which is unrecoverable without restarting the app.
     private func reportDeadStream() {
         let position = currentTime
+        isLoadingTrack = false
+        transcodeStream = nil
         ignoreFinishCallbacks = true
         streamingPlayer.stop()
         ignoreFinishCallbacks = false
@@ -602,6 +892,7 @@ public final class BackendAudioPlayer: NSObject, ObservableObject {
     }
 
     private func restoreVolumeAfterFailedStart() {
+        isLoadingTrack = false
         wantsStartRamp = false
         cancelVolumeFade()
         streamingPlayer.volume = 1
@@ -661,6 +952,8 @@ extension BackendAudioPlayer: AudioPlayerDelegate {
                 && entryId.id == self.pendingNextURL?.absoluteString
             if isGaplessAdvance {
                 self.currentPlayURL = entryId.id
+                self.transcodeStream = nil
+                self.isLoadingTrack = false
                 self.pendingNextURL = nil
                 self.isCrossfading = false
                 // New song via gapless — re-roll before the engine rate is re-asserted.
@@ -707,6 +1000,9 @@ extension BackendAudioPlayer: AudioPlayerDelegate {
                 self.isPlaying = true
             case .paused, .stopped, .disposed:
                 PlayTrace.mark("AudioStreaming state → \(String(describing: newState))")
+                // The outgoing song paused for a switch that is still loading: playback
+                // is still what the user asked for, so keep showing it.
+                if newState == .paused, self.isLoadingTrack, self.wantsPlayback { return }
                 self.isPlaying = false
             case .error:
                 PlayTrace.mark("AudioStreaming state → error")
@@ -744,6 +1040,10 @@ extension BackendAudioPlayer: AudioPlayerDelegate {
         Task { @MainActor in
             let position = self.currentTime
             self.isPlaying = false
+            self.isLoadingTrack = false
+            self.transcodeStream = nil
+            self.transcodeSeekTask?.cancel()
+            self.transcodeSeekTask = nil
             self.stopProgressTimer()
             // The engine is now in its `.error` state, where `resume()` is a no-op and
             // the queued entries are dead. Drop them so nothing tries to reuse them.

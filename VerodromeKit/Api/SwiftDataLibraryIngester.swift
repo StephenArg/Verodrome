@@ -178,19 +178,37 @@ public actor SwiftDataLibraryIngester: LibraryIngesting, ModelActor {
             }
             if let albumId = item.albumId {
                 seenAlbumIds.insert(albumId)
-                album = try repository.getOrCreateAlbum(
+                // The album belongs to its album artist. A track's own artist (a guest,
+                // a "A • B" credit) must not take it over: that flipped the album
+                // header between the two and filed the album under the wrong artist.
+                var albumArtist: Artist?
+                if let albumArtistId = item.albumArtistId, !albumArtistId.isEmpty {
+                    albumArtist = try repository.getOrCreateArtist(
+                        remoteId: albumArtistId,
+                        name: item.albumArtistName ?? item.artistName ?? "Unknown",
+                        account: account
+                    )
+                }
+                let stored = try repository.getOrCreateAlbum(
                     remoteId: albumId,
                     title: item.albumName ?? "Unknown",
                     account: account,
-                    artist: artist,
+                    artist: albumArtist,
                     year: nil
                 )
-                if let artId = item.artId, let album,
-                   album.artworkToken == nil || album.artworkToken?.isEmpty == true {
-                    applyAlbumArtwork(artId, to: album)
+                album = stored
+                if let albumArtistName = item.albumArtistName, !albumArtistName.isEmpty {
+                    stored.artistName = albumArtistName
+                } else if stored.artist == nil, let artist {
+                    // Nothing better known yet; the catalog's album artist replaces it.
+                    stored.artist = artist
+                    stored.artistName = artist.name
+                } else if stored.artistName?.isEmpty != false {
+                    stored.artistName = item.artistName
                 }
-                if let albumName = item.albumName, !albumName.isEmpty {
-                    album?.artistName = item.artistName
+                if let artId = item.artId,
+                   stored.artworkToken == nil || stored.artworkToken?.isEmpty == true {
+                    applyAlbumArtwork(artId, to: stored)
                 }
             }
             let song = try repository.getOrCreateSong(
@@ -208,6 +226,7 @@ public actor SwiftDataLibraryIngester: LibraryIngesting, ModelActor {
             if let rating = item.rating { song.rating = rating }
             if let isFavorite = item.isFavorite { song.isFavorite = isFavorite }
             if let bitrate = item.bitrate { song.bitrate = bitrate }
+            if let credits = item.creditsRaw { song.creditsRaw = credits }
             song.contentType = item.format
             song.artistName = item.artistName
             song.albumTitle = item.albumName
@@ -402,6 +421,41 @@ public actor SwiftDataLibraryIngester: LibraryIngesting, ModelActor {
             }
         }
         return stored
+    }
+
+    public func applyArtistRoles(_ index: ArtistRoleIndex) async throws {
+        let (repository, account) = try makeSession()
+        try repository.beginBatch()
+        defer { try? repository.endBatch() }
+
+        var remaining = index.entries
+        var processed = 0
+        for artist in try repository.fetchArtists(account: account) {
+            let entry = remaining.removeValue(forKey: artist.remoteId)
+            let encoded = ArtistRoleIndex.encode(entry?.roles ?? [])
+            if artist.rolesRaw != encoded { artist.rolesRaw = encoded }
+            if let entry { Self.fillMissingCounts(artist, from: entry) }
+            processed += 1
+            if processed % 200 == 0 { await Task.yield() }
+        }
+
+        // Credited only in a role the catalog's artist list leaves out (composers and
+        // the like). Without a row here the role filter would have nothing to show.
+        for (id, entry) in remaining where !entry.name.isEmpty {
+            let artist = try repository.getOrCreateArtist(remoteId: id, name: entry.name, account: account)
+            artist.rolesRaw = ArtistRoleIndex.encode(entry.roles)
+            Self.fillMissingCounts(artist, from: entry)
+            processed += 1
+            if processed % 200 == 0 { await Task.yield() }
+        }
+        onProgress?("Artist roles: \(index.entries.count)")
+    }
+
+    /// Credit-only artists have no albums of their own, so the catalog never counted
+    /// them. Their credited tracks are the honest number to show.
+    private static func fillMissingCounts(_ artist: Artist, from entry: ArtistRoleIndex.Entry) {
+        if artist.albumCount == 0 { artist.albumCount = entry.albumIds.count }
+        if artist.songCount == 0 { artist.songCount = entry.songIds.count }
     }
 
     private func assignGenreArtwork(_ genre: Genre, from artId: String?) {

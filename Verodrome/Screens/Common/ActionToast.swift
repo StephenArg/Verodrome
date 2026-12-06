@@ -156,8 +156,8 @@ private struct ActionToastBanner: View {
     }
 }
 
-/// Forwards every touch so the toast never blocks the controls underneath.
-private final class PassthroughWindow: UIWindow {
+/// Forwards every touch so an overlay (toast, loading badge) never blocks the controls underneath.
+final class PassthroughWindow: UIWindow {
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         nil
     }

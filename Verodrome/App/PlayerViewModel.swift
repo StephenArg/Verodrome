@@ -172,6 +172,9 @@ final class PlayerViewModel: ObservableObject {
         impl.$sessionPlaybackRate.receive(on: DispatchQueue.main).assign(to: &$playbackSpeed)
         impl.$isRandomPlaybackSpeed.receive(on: DispatchQueue.main).assign(to: &$isRandomPlaybackSpeed)
         impl.$sleepTimerDeadline.receive(on: DispatchQueue.main).assign(to: &$sleepTimerDeadline)
+        impl.$isLoadingTrack.receive(on: DispatchQueue.main).sink { loading in
+            TrackLoadingIndicator.shared.setLoading(loading)
+        }.store(in: &cancellables)
         impl.$isPlaying.receive(on: DispatchQueue.main).sink { [weak self] value in
             self?.nowPlaying.isPlaying = value
         }.store(in: &cancellables)

@@ -110,6 +110,13 @@ public struct IngestSong: Sendable, Hashable, Codable {
     /// Whether the signed-in user starred/flagged this song. Nil when the response
     /// doesn't speak to favorites (so a partial list can't wipe a local like).
     public let isFavorite: Bool?
+    /// Credited artists keyed by Navidrome role (`albumartist`, `composer`, …). Nil
+    /// when the response doesn't carry participants, which leaves stored credits alone.
+    public let participants: [String: [IngestParticipant]]?
+    /// The album's artist as the server credits it, which on a multi-artist album
+    /// differs from the track's. Nil when the response doesn't say.
+    public let albumArtistId: String?
+    public let albumArtistName: String?
 
     public init(
         id: String,
@@ -126,7 +133,10 @@ public struct IngestSong: Sendable, Hashable, Codable {
         format: String? = nil,
         playCount: Int? = nil,
         rating: Int? = nil,
-        isFavorite: Bool? = nil
+        isFavorite: Bool? = nil,
+        participants: [String: [IngestParticipant]]? = nil,
+        albumArtistId: String? = nil,
+        albumArtistName: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -143,6 +153,69 @@ public struct IngestSong: Sendable, Hashable, Codable {
         self.playCount = playCount
         self.rating = rating
         self.isFavorite = isFavorite
+        self.participants = participants
+        self.albumArtistId = albumArtistId
+        self.albumArtistName = albumArtistName
+    }
+
+    /// Every credited artist id, primary artist included, as stored in `Song.creditsRaw`.
+    /// Nil when the song carries no participants.
+    var creditsRaw: String? {
+        guard let participants else { return nil }
+        var ids = Set(participants.values.flatMap { $0.map(\.id) })
+        if let artistId, !artistId.isEmpty { ids.insert(artistId) }
+        ids.remove("")
+        guard !ids.isEmpty else { return "" }
+        return "|" + ids.sorted().joined(separator: "|") + "|"
+    }
+}
+
+public struct IngestParticipant: Sendable, Hashable, Codable {
+    public let id: String
+    public let name: String
+
+    public init(id: String, name: String) {
+        self.id = id
+        self.name = name
+    }
+}
+
+/// Artist roles gathered across a whole-library song pass, applied in one go once the
+/// pass finishes so a sync that stops halfway can't leave roles half-rebuilt.
+public struct ArtistRoleIndex: Sendable {
+    public struct Entry: Sendable {
+        public var name: String
+        public var roles: Set<String> = []
+        public var songIds: Set<String> = []
+        public var albumIds: Set<String> = []
+    }
+
+    public private(set) var entries: [String: Entry] = [:]
+
+    public init() {}
+
+    public var isEmpty: Bool { entries.isEmpty }
+
+    public mutating func add(_ songs: [IngestSong]) {
+        for song in songs {
+            guard let participants = song.participants else { continue }
+            for (role, people) in participants {
+                let role = role.lowercased()
+                for person in people where !person.id.isEmpty {
+                    var entry = entries[person.id] ?? Entry(name: person.name)
+                    if entry.name.isEmpty { entry.name = person.name }
+                    entry.roles.insert(role)
+                    entry.songIds.insert(song.id)
+                    if let albumId = song.albumId { entry.albumIds.insert(albumId) }
+                    entries[person.id] = entry
+                }
+            }
+        }
+    }
+
+    /// The `Artist.rolesRaw` form of a role set.
+    public static func encode(_ roles: Set<String>) -> String {
+        roles.isEmpty ? "" : "|" + roles.sorted().joined(separator: "|") + "|"
     }
 }
 
@@ -276,4 +349,8 @@ public protocol LibraryIngesting: AnyObject, Sendable {
 
     /// The subset of these remote album ids that already have at least one song stored.
     func albumRemoteIdsWithSongs(_ remoteIds: [String]) async throws -> Set<String>
+
+    /// Replaces every artist's stored roles with the index's, creating artists the
+    /// catalog didn't list (a composer-only credit, say).
+    func applyArtistRoles(_ index: ArtistRoleIndex) async throws
 }

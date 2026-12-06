@@ -114,10 +114,35 @@ extension Album {
 /// puts the albums back in sequence.
 @MainActor
 enum ArtistDiscography {
-    /// Newest first — the order the artist screen lists them in.
+    /// Newest first — the order the artist screen lists them in. A credit-only artist
+    /// (a composer, say) gets the albums their credited tracks appear on.
     static func albums(of artist: Artist) -> [Album] {
-        artist.albums.sorted {
+        var source = artist.albums
+        if isCreditOnly(artist) {
+            var seen = Set<String>()
+            source = creditedSongs(of: artist).compactMap(\.album).filter {
+                seen.insert($0.compoundRemoteId).inserted
+            }
+        }
+        return source.sorted {
             ($0.year ?? 0, $0.sortTitle) > ($1.year ?? 0, $1.sortTitle)
+        }
+    }
+
+    /// Credited on tracks but with no albums or songs of their own: the role filter
+    /// lists these, and their tracks are only reachable through `Song.creditsRaw`.
+    static func isCreditOnly(_ artist: Artist) -> Bool {
+        !artist.rolesRaw.isEmpty && artist.albums.isEmpty && artist.songs.isEmpty
+    }
+
+    /// Songs crediting the artist in any role, from this artist's account.
+    static func creditedSongs(of artist: Artist) -> [Song] {
+        guard let context = artist.modelContext else { return [] }
+        let token = "|\(artist.remoteId)|"
+        let descriptor = FetchDescriptor<Song>(predicate: #Predicate<Song> { $0.creditsRaw.contains(token) })
+        let accountID = artist.account?.persistentModelID
+        return ((try? context.fetch(descriptor)) ?? []).filter {
+            $0.account?.persistentModelID == accountID
         }
     }
 
@@ -125,6 +150,10 @@ enum ArtistDiscography {
     /// artist's songs on other albums. Walks each album's tracks, so call it from a tap
     /// rather than a view body.
     static func songs(of artist: Artist, albums: [Album]) -> [Song] {
+        // Their albums hold other people's tracks too; only the credited ones belong.
+        if isCreditOnly(artist) {
+            return ordered(creditedSongs(of: artist), albums: albums)
+        }
         var seen = Set<String>()
         let pool = (albums.flatMap(\.songs) + artist.songs).filter {
             seen.insert($0.compoundRemoteId).inserted

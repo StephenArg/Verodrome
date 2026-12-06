@@ -776,6 +776,9 @@ public struct LibrarySortSelection: Codable, Sendable, Equatable {
     public var playlists: LibrarySortOption
     /// The track list inside a playlist, shared by every playlist.
     public var playlistSongs: LibrarySortOption
+    /// Which credited role the Artists list shows. Not a sort, but it lives beside the
+    /// artists ordering in the same menu.
+    public var artistRole: ArtistRoleFilter
 
     public init(
         artists: LibrarySortOption = .titleAZ,
@@ -783,8 +786,10 @@ public struct LibrarySortSelection: Codable, Sendable, Equatable {
         songs: LibrarySortOption = .titleAZ,
         genres: LibrarySortOption = .titleAZ,
         playlists: LibrarySortOption = .titleAZ,
-        playlistSongs: LibrarySortOption = .oldestAdded
+        playlistSongs: LibrarySortOption = .oldestAdded,
+        artistRole: ArtistRoleFilter = .albumArtists
     ) {
+        self.artistRole = artistRole
         self.artists = artists
         self.albums = albums
         self.songs = songs
@@ -806,9 +811,70 @@ public struct LibrarySortSelection: Codable, Sendable, Equatable {
         playlists = try c.decodeIfPresent(LibrarySortOption.self, forKey: .playlists) ?? fallback.playlists
         playlistSongs = try c.decodeIfPresent(LibrarySortOption.self, forKey: .playlistSongs)
             ?? fallback.playlistSongs
+        // A role this build doesn't know decodes to the default instead of failing.
+        artistRole = (try? c.decodeIfPresent(ArtistRoleFilter.self, forKey: .artistRole)) ?? fallback.artistRole
     }
 
     public static let `default` = LibrarySortSelection()
+}
+
+/// Artists list filter by credited role. Raw values are Navidrome's role names.
+public enum ArtistRoleFilter: String, Codable, Sendable, CaseIterable, Identifiable {
+    /// Everyone in the library, whatever their credit.
+    case all
+    case albumArtists = "albumartist"
+    case mainCredits = "maincredit"
+    case composers = "composer"
+    case lyricists = "lyricist"
+    case arrangers = "arranger"
+    case performers = "performer"
+    case conductors = "conductor"
+    case producers = "producer"
+    case directors = "director"
+    case engineers = "engineer"
+    case mixers = "mixer"
+    case remixers = "remixer"
+    case djMixers = "djmixer"
+
+    public var id: String { rawValue }
+
+    public var displayName: String {
+        switch self {
+        case .all: "Artists"
+        case .albumArtists: "Album Artists"
+        case .mainCredits: "Main Credits"
+        case .composers: "Composers"
+        case .lyricists: "Lyricists"
+        case .arrangers: "Arrangers"
+        case .performers: "Performers"
+        case .conductors: "Conductors"
+        case .producers: "Producers"
+        case .directors: "Directors"
+        case .engineers: "Engineers"
+        case .mixers: "Mixers"
+        case .remixers: "Remixers"
+        case .djMixers: "DJ Mixers"
+        }
+    }
+
+    /// The `Artist.rolesRaw` fragment that marks this role. Nil for `.all`.
+    public var storedToken: String? {
+        self == .all ? nil : "|\(rawValue)|"
+    }
+
+    /// The choices to offer given the roles stored in the library: Artists and Album
+    /// Artists always, then only roles somebody actually holds. Empty when the library
+    /// carries no roles at all, so the filter can stay out of the menu.
+    public static func available(in storedRoles: Set<String>) -> [ArtistRoleFilter] {
+        guard !storedRoles.isEmpty else { return [] }
+        let extras = allCases.filter { $0 != .all && $0 != .albumArtists && storedRoles.contains($0.rawValue) }
+        return [.all, .albumArtists] + extras
+    }
+
+    /// What the list actually applies: a choice the library can't satisfy shows everyone.
+    public func effective(in available: [ArtistRoleFilter]) -> ArtistRoleFilter {
+        available.contains(self) ? self : .all
+    }
 }
 
 public enum RemoteItemStatus: Int, Codable, CaseIterable, Sendable {
