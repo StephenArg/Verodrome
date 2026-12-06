@@ -74,7 +74,7 @@ Verodrome is a native iPhone, iPad and CarPlay music player for your self-hosted
 ### Downloads, caching & offline
 
 - **Download** songs, albums and playlists for offline listening, over Wi-Fi only or any connection. Waiting downloads can be started over cellular with **Download Now**.
-- **Auto-cache Newest** keeps the latest additions to your library on the device.
+- **Auto-download Newest** downloads the latest additions to your library to the device.
 - **Smart queue prefetch** caches the songs before and after the one playing, so skips start instantly. You choose how many songs ahead and behind, and the cache limit (250 MB – 20 GB, or unlimited).
 - **Transcode lossless** (FLAC, WAV…) to MP3 at 320, 256 or 192 kbps, with separate settings for Wi-Fi and cellular. This needs server-side transcoding (for example ffmpeg on Navidrome).
 - Cover art is cached and can be downloaded with your music.

@@ -12,7 +12,7 @@ public enum ArtworkDownloadSetting: String, Codable, CaseIterable, Sendable {
     case always
 }
 
-/// When pinned downloads (albums, playlists, songs, auto-cache) may transfer.
+/// When pinned downloads (albums, playlists, songs, auto-download newest) may transfer.
 /// Queue-window prefetch is exempt so playback on cellular still works.
 public enum AutomaticDownloadNetwork: String, Codable, CaseIterable, Sendable {
     case wifiOnly
@@ -840,7 +840,7 @@ public enum ArtistRoleFilter: String, Codable, Sendable, CaseIterable, Identifia
 
     public var displayName: String {
         switch self {
-        case .all: "Artists"
+        case .all: "All Artists"
         case .albumArtists: "Album Artists"
         case .mainCredits: "Main Credits"
         case .composers: "Composers"
@@ -857,12 +857,19 @@ public enum ArtistRoleFilter: String, Codable, Sendable, CaseIterable, Identifia
         }
     }
 
+    /// The Artists screen's title. The default (album artists) is just "Artists", the
+    /// way most libraries mean it; the menu still names it "Album Artists" so the
+    /// choice is clear next to "All Artists".
+    public var screenTitle: String {
+        self == .albumArtists ? "Artists" : displayName
+    }
+
     /// The `Artist.rolesRaw` fragment that marks this role. Nil for `.all`.
     public var storedToken: String? {
         self == .all ? nil : "|\(rawValue)|"
     }
 
-    /// The choices to offer given the roles stored in the library: Artists and Album
+    /// The choices to offer given the roles stored in the library: All Artists and Album
     /// Artists always, then only roles somebody actually holds. Empty when the library
     /// carries no roles at all, so the filter can stay out of the menu.
     public static func available(in storedRoles: Set<String>) -> [ArtistRoleFilter] {

@@ -36,7 +36,7 @@ struct AccountMenuView: View {
 
             if activeKey != nil {
                 Toggle(isOn: autoCacheBinding) {
-                    Label("Auto-cache Newest", systemImage: "arrow.down.circle")
+                    Label("Auto-download Newest", systemImage: "arrow.down.circle")
                         .font(.body)
                 }
                 .padding(.horizontal, 16)

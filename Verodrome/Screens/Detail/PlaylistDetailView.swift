@@ -307,7 +307,8 @@ struct PlaylistDetailView: View {
                 LibrarySortMenu(
                     selection: $settings.librarySort.playlistSongs,
                     options: LibrarySortOption.playlistSongOptions,
-                    tint: navigationTint
+                    tint: navigationTint,
+                    symbolName: LibrarySortMenu.sortOnlySymbol
                 )
             }
 
