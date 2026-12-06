@@ -21,6 +21,9 @@ struct LibrarySortMenu: View {
     /// For screens that tint their toolbar, which doesn't reach this UIKit button on its
     /// own. Nil keeps the inherited tint.
     var tint: Color? = nil
+    /// The library lists use the filters glyph from the Library tab; a sort-only menu
+    /// (a playlist's songs) keeps the arrows.
+    var symbolName: String = "slider.horizontal.3"
 
     var body: some View {
         LibrarySortMenuButton(
@@ -30,6 +33,7 @@ struct LibrarySortMenu: View {
             artistRole: artistRole.map { $0.wrappedValue.effective(in: artistRoleOptions) },
             artistRoleOptions: artistRole == nil ? [] : artistRoleOptions,
             tint: tint,
+            symbolName: symbolName,
             onSelect: { option in
                 selection = option
                 settings.save()
@@ -48,7 +52,13 @@ struct LibrarySortMenu: View {
             }
         )
         .frame(width: 44, height: 44)
-        .accessibilityLabel("Sort")
+        .accessibilityLabel(Self.accessibilityLabel(for: symbolName))
+    }
+
+    static let sortOnlySymbol = "arrow.up.arrow.down"
+
+    static func accessibilityLabel(for symbolName: String) -> String {
+        symbolName == sortOnlySymbol ? "Sort" : "Sort and Filter"
     }
 }
 
@@ -59,6 +69,7 @@ private struct LibrarySortMenuButton: UIViewRepresentable {
     let artistRole: ArtistRoleFilter?
     let artistRoleOptions: [ArtistRoleFilter]
     let tint: Color?
+    let symbolName: String
     let onSelect: (LibrarySortOption) -> Void
     let onToggleDownloaded: (() -> Void)?
     let onSelectRole: ((ArtistRoleFilter) -> Void)?
@@ -145,12 +156,12 @@ private struct LibrarySortMenuButton: UIViewRepresentable {
     func makeUIView(context: Context) -> UIButton {
         let button = UIButton(type: .system)
         let config = UIImage.SymbolConfiguration(pointSize: 17, weight: .regular)
-        button.setImage(UIImage(systemName: "arrow.up.arrow.down", withConfiguration: config), for: .normal)
+        button.setImage(UIImage(systemName: symbolName, withConfiguration: config), for: .normal)
         button.showsMenuAsPrimaryAction = true
+        button.accessibilityLabel = LibrarySortMenu.accessibilityLabel(for: symbolName)
         button.tintColor = tint.map(UIColor.init)
         context.coordinator.menuIdentity = context.coordinator.identity()
         button.menu = context.coordinator.makeMenu()
-        button.accessibilityLabel = "Sort"
         return button
     }
 
