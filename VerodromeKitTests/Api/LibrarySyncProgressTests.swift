@@ -36,3 +36,24 @@ final class LibrarySyncProgressTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(received[2].fraction), LibrarySyncPhase.tracks.overall(0.5), accuracy: 0.0001)
     }
 }
+
+@MainActor
+final class LibrarySyncCoordinatorTests: XCTestCase {
+    /// The guard has to see the claim as soon as `runBackground()` returns. When the flag
+    /// was only set inside the spawned task, a second call made before that task ran
+    /// passed the guard as well and started a second sync.
+    func testRunBackgroundClaimsTheSyncBeforeReturning() async {
+        let coordinator = LibrarySyncCoordinator()
+        coordinator.runBackground()
+        XCTAssertTrue(coordinator.isSyncing)
+        XCTAssertEqual(coordinator.syncProgressText, "Starting…")
+
+        // No library is set up in tests, so the pass fails; the claim must still be released.
+        let deadline = Date().addingTimeInterval(5)
+        while coordinator.isSyncing, Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertFalse(coordinator.isSyncing)
+        XCTAssertNotNil(coordinator.lastError)
+    }
+}

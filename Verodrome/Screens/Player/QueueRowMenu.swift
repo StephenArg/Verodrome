@@ -183,10 +183,21 @@ struct QueueRowMenu: View {
         }
     }
 
+    /// Height of the key window of the scene in front, or nil when there is none.
+    private static var activeWindowHeight: CGFloat? {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let scene = scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
+        guard let window = scene?.keyWindow, window.bounds.height > 0 else { return nil }
+        return window.bounds.height
+    }
+
     /// `.top` grows the menu below the ellipsis; `.bottom` grows it above.
     private func preferredArrowEdge(for frame: CGRect) -> Edge {
         guard frame != .zero else { return .top }
-        let screenHeight = UIScreen.main.bounds.height
+        // `frame` is in window coordinates. A full-screen window is the size of the
+        // screen, but on iPhone Duo (and iPad split screen) the window can be smaller,
+        // and the screen in `UIScreen.main` is not always the one showing it.
+        let screenHeight = Self.activeWindowHeight ?? UIScreen.main.bounds.height
         let estimatedMenuHeight: CGFloat = 360
         let spaceBelow = screenHeight - frame.maxY
         let spaceAbove = frame.minY

@@ -35,6 +35,11 @@ public final class VerodromeKit: ObservableObject {
     public private(set) var nowPlayingHandler = NowPlayingInfoCenterHandler()
     public private(set) var remoteCommandHandler = RemoteCommandCenterHandler()
     public private(set) var isInitialized = false
+    /// True while the first `initialize()` call is still on its way to `isInitialized`.
+    private var isInitializing = false
+    /// Later callers that arrived while the first was running. They resume where that
+    /// one sets `isInitialized`, which is where they used to return immediately.
+    private var initializationWaiters: [CheckedContinuation<Void, Never>] = []
     public private(set) var activeLibrarySyncer: (any LibrarySyncer)?
     /// The ingester behind `activeLibrarySyncer`, so on-demand fetches outside a sync can
     /// still persist what they pulled.
@@ -67,6 +72,14 @@ public final class VerodromeKit: ObservableObject {
 
     public func initialize(inMemory: Bool = false) async {
         if isInitialized { return }
+        // The app, CarPlay and the Watch can each start this (the last two after a
+        // background launch). The body suspends, so a second caller arriving meanwhile
+        // used to run it all again: a second player, a second set of remote commands.
+        if isInitializing {
+            await withCheckedContinuation { initializationWaiters.append($0) }
+            return
+        }
+        isInitializing = true
         observeCredentialFailures()
         // Bind account settings before anything reads `observableSettings.account`.
         // Without this, cold launch leaves the in-memory copy at `.default`, the
@@ -192,6 +205,10 @@ public final class VerodromeKit: ObservableObject {
         refreshLaunchPhase()
         await AlbumExplicitTrackSync.backfillIfNeeded()
         isInitialized = true
+        isInitializing = false
+        let waiters = initializationWaiters
+        initializationWaiters = []
+        waiters.forEach { $0.resume() }
 
         if accountStore.activeAccountKey() != nil {
             _ = try? await ensureActiveLibrarySyncer()

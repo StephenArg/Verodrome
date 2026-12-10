@@ -5,11 +5,19 @@ import VerodromeKit
 struct RootSplitView: View {
     @EnvironmentObject private var settings: SettingsStore
     @EnvironmentObject private var account: AccountStore
-    @State private var selection: RootTabItem? = .home
+    /// Shared with `RootTabView` through `MainContainerView`, so the open section is
+    /// still open after the layout changes. Only read when this view is created.
+    @Binding var section: RootTabItem
+    @State private var selection: RootTabItem?
     /// Queue / lyrics column. Closed until the trailing sidebar control opens it.
     @State private var showInspector = false
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
     @State private var detailPath = NavigationPath()
+
+    init(section: Binding<RootTabItem>) {
+        _section = section
+        _selection = State(initialValue: section.wrappedValue)
+    }
 
     var body: some View {
         NavigationSplitView(columnVisibility: $columnVisibility) {
@@ -58,8 +66,9 @@ struct RootSplitView: View {
             }
         }
         .navigationSplitViewStyle(.balanced)
-        .onChange(of: selection) { _, _ in
+        .onChange(of: selection) { _, newValue in
             detailPath = NavigationPath()
+            if let newValue { section = newValue }
         }
     }
 

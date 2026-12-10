@@ -4,10 +4,18 @@ import VerodromeKit
 struct RootTabView: View {
     @EnvironmentObject private var settings: SettingsStore
     @EnvironmentObject private var account: AccountStore
-    @State private var selection: RootTabItem = .home
+    /// Shared with `RootSplitView` through `MainContainerView`, so the open tab is
+    /// still open after the layout changes. Only read when this view is created.
+    @Binding var section: RootTabItem
+    @State private var selection: RootTabItem
     /// Measured height of the bottom bar, which every tab keeps clear at its foot.
     @State private var barHeight: CGFloat = RootBottomBar.tabRowHeight
     @State private var keyboardCoversBar = false
+
+    init(section: Binding<RootTabItem>) {
+        _section = section
+        _selection = State(initialValue: section.wrappedValue)
+    }
 
     var body: some View {
         tabRoot
@@ -17,6 +25,7 @@ struct RootTabView: View {
             }
             .onChange(of: selection) { _, tab in
                 PerfTrace.event("Tab.select", details: tab.rawValue)
+                section = tab
             }
     }
 
@@ -62,7 +71,9 @@ struct RootTabView: View {
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { note in
             // A hardware keyboard still posts these, for a strip too short to cover anything.
             guard let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
-            let screen = UIScreen.main.bounds
+            // The frame is in the coordinates of the screen the keyboard is on, which the
+            // notification names. On iPhone Duo that is not always `UIScreen.main`.
+            let screen = (note.object as? UIScreen)?.bounds ?? UIScreen.main.bounds
             keyboardCoversBar = frame.minY < screen.maxY && frame.height > 120
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in

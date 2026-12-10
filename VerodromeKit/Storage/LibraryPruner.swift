@@ -2,6 +2,7 @@ import Foundation
 import SwiftData
 
 /// Best-effort pruning of local entities that no longer appear in a remote id set.
+/// Genres are not pruned.
 /// Isolation-agnostic: operates on the caller's context, on the caller's executor.
 public enum LibraryPruner {
     /// Removes albums (and their uncached songs) whose remote ids are absent from `remoteAlbumIds`.
@@ -27,6 +28,36 @@ public enum LibraryPruner {
         }
         if removed > 0 { try context.save() }
         return removed
+    }
+
+    /// Removes artists whose remote ids are absent from `remoteArtistIds` and that nothing
+    /// local still holds. Run after `pruneAlbums`, so artists of removed albums go too.
+    public static func pruneArtists(
+        account: Account,
+        keepingRemoteIds remoteArtistIds: Set<String>,
+        context: ModelContext
+    ) throws -> Int {
+        let accountID = account.persistentModelID
+        let artists = try context.fetch(FetchDescriptor<Artist>()).filter {
+            $0.account?.persistentModelID == accountID
+        }
+        var removed = 0
+        for artist in artists where !remoteArtistIds.contains(artist.remoteId) && isOrphan(artist) {
+            context.delete(artist)
+            removed += 1
+        }
+        if removed > 0 { try context.save() }
+        return removed
+    }
+
+    /// True when an artist has nothing left to show for it. Songs count because a track's
+    /// own artist (a guest) needn't be in the server's artist list, and because downloads
+    /// outlive album pruning. Credit roles count because credit-only artists (composers
+    /// and the like) come from the full song pass, which a catalog refresh doesn't run.
+    static func isOrphan(_ artist: Artist) -> Bool {
+        artist.rolesRaw.isEmpty
+            && !artist.albums.contains { !$0.isDeleted }
+            && !artist.songs.contains { !$0.isDeleted }
     }
 
     /// Removes playlists whose remote ids are absent from `remotePlaylistIds`.

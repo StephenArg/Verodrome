@@ -1,17 +1,23 @@
 import SwiftUI
+import UIKit
 import VerodromeKit
 
 struct MainContainerView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @EnvironmentObject private var router: AppRouter
+    /// The open section, held here so it survives the swap between the tab layout and
+    /// the split layout: an iPhone Duo opening or closing, or an iPad window resized
+    /// across the compact/regular line. Both layouts start from it, as before, on Home.
+    @State private var section: RootTabItem = .home
 
     var body: some View {
         ZStack(alignment: .bottom) {
             Group {
                 if horizontalSizeClass == .regular {
-                    RootSplitView()
+                    RootSplitView(section: $section)
                 } else {
-                    RootTabView()
+                    RootTabView(section: $section)
                 }
             }
 
@@ -23,6 +29,12 @@ struct MainContainerView: View {
             }
         }
         .background(PopupPlayerPresentation())
+        .onChange(of: horizontalSizeClass) { _, _ in
+            Self.refreshSupportedOrientations()
+        }
+        .onChange(of: verticalSizeClass) { _, _ in
+            Self.refreshSupportedOrientations()
+        }
         .task {
             // Settled here rather than in the menus that need it: a context menu's
             // contents are built synchronously, so they can't wait on a round trip to
@@ -33,6 +45,19 @@ struct MainContainerView: View {
             // Sharing is a property of the server and the account's permissions on it.
             ShareActions.shared.reset()
             Task { await ShareActions.shared.capabilities() }
+        }
+    }
+
+    /// iPhone orientation support depends on the window's size classes (see
+    /// `AppDelegate`), so ask UIKit to read it again when they change. An iPhone Duo
+    /// folded while turned sideways then goes back to portrait. iPad supports every
+    /// orientation whatever its size, so there is nothing to refresh there.
+    private static func refreshSupportedOrientations() {
+        guard UIDevice.current.userInterfaceIdiom == .phone else { return }
+        for case let windowScene as UIWindowScene in UIApplication.shared.connectedScenes {
+            for window in windowScene.windows {
+                window.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+            }
         }
     }
 }

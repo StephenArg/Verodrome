@@ -39,10 +39,12 @@ struct LargeArtworkView: View {
     /// between tracks, pulling down to close and holding for speed all still work.
     var visualizer: ArtworkVisualizer? = nil
 
+    @Environment(\.playerChrome) private var chrome
+
     /// Floor for the cover, so an extremely short layout still shows recognizable
     /// art rather than a sliver. iPad gives more of the leftover height to the
     /// transport / bottom bar, so this floor is a bit lower there.
-    private var minimumSide: CGFloat { PlayerChrome.isPad ? 110 : 140 }
+    private var minimumSide: CGFloat { chrome.isLarge ? 110 : 140 }
 
     /// Short enough that a run of skips doesn't stack a backlog of half-finished slides.
     private static let slideDuration: TimeInterval = 0.16

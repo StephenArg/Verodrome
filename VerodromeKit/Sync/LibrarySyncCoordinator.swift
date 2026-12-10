@@ -46,12 +46,14 @@ public final class LibrarySyncCoordinator: ObservableObject {
     /// Home shows progress only when this pass will crawl every song.
     public func runBackground() {
         guard !isSyncing else { return }
+        // Claim the flag here, not inside the task: a second call before the task first
+        // runs would otherwise pass the guard too and start a second sync.
+        isSyncing = true
+        isFullSync = VerodromeKit.shared.willBackfillAllSongs()
+        lastError = nil
+        syncProgressText = "Starting…"
+        syncFraction = nil
         Task {
-            isSyncing = true
-            isFullSync = VerodromeKit.shared.willBackfillAllSongs()
-            lastError = nil
-            syncProgressText = "Starting…"
-            syncFraction = nil
             defer {
                 isSyncing = false
                 isFullSync = false

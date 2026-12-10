@@ -13,6 +13,7 @@ struct PopupPlayerView: View {
     @ObservedObject private var networkMonitor = NetworkMonitor.shared
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.playerChrome) private var chrome
     @State private var playerTint: ArtworkTint?
     @State private var currentSong: Song?
     @State private var bottomPanel: BottomPanel?
@@ -108,7 +109,7 @@ struct PopupPlayerView: View {
                 .layoutPriority(1)
 
             heroPanel
-                .padding(.top, PlayerChrome.heroTopPadding)
+                .padding(.top, chrome.heroTopPadding)
 
             // Everything below the cover carries a layout priority so it is
             // measured first and keeps its full height; the artwork then takes
@@ -202,8 +203,8 @@ struct PopupPlayerView: View {
 
             bottomActionBar
                 .padding(.horizontal)
-                .padding(.top, PlayerChrome.bottomBarTopPadding)
-                .padding(.bottom, PlayerChrome.bottomBarBottomPadding)
+                .padding(.top, chrome.bottomBarTopPadding)
+                .padding(.bottom, chrome.bottomBarBottomPadding)
                 .layoutPriority(1)
         }
     }
@@ -609,9 +610,9 @@ struct PopupPlayerView: View {
     // MARK: - Bottom action bar (AirPlay / Lyrics / Speed / Sleep / Share / Queue)
 
     private var bottomActionBar: some View {
-        let icon = PlayerChrome.bottomIconFrame
-        let glyph = PlayerChrome.bottomGlyphSize
-        return HStack(spacing: PlayerChrome.bottomBarSpacing) {
+        let icon = chrome.bottomIconFrame
+        let glyph = chrome.bottomGlyphSize
+        return HStack(spacing: chrome.bottomBarSpacing) {
             AirPlayRoutePicker()
                 .frame(width: 24, height: 24)
                 .scaleEffect(icon / 24)
@@ -623,7 +624,7 @@ struct PopupPlayerView: View {
                 toggleLyrics()
             } label: {
                 Image(systemName: "text.quote")
-                    .font(PlayerChrome.bottomIconFont)
+                    .font(chrome.bottomIconFont)
                     .foregroundStyle(lyricsButtonTint)
                     .frame(width: icon, height: icon)
             }
@@ -685,7 +686,7 @@ struct PopupPlayerView: View {
                 bottomPanel = .queue
             } label: {
                 Image(systemName: "list.bullet")
-                    .font(PlayerChrome.bottomIconFont)
+                    .font(chrome.bottomIconFont)
                     .foregroundStyle(.primary)
                     .frame(width: icon, height: icon)
             }
@@ -1850,12 +1851,13 @@ private struct PlayerPlaylistButton: View {
 
     @ObservedObject private var membership = PlaylistMembershipIndex.shared
     @EnvironmentObject private var themeManager: ThemeManager
+    @Environment(\.playerChrome) private var chrome
 
     var body: some View {
         let isInAnyPlaylist = songId.map { membership.isInAnyPlaylist(songId: $0) } ?? false
         Button(action: action) {
             Image(systemName: isInAnyPlaylist ? "checkmark.circle.fill" : "plus.circle")
-                .font(PlayerChrome.bottomIconFont)
+                .font(chrome.bottomIconFont)
                 // Theme accent — not `.tint` / `Color.accentColor`, and not under the
                 // bar-wide `.foregroundStyle(.primary)` that used to paint over it.
                 .foregroundStyle(isInAnyPlaylist ? themeManager.accentColor : Color.primary)

@@ -17,9 +17,11 @@ public actor SwiftDataLibraryIngester: LibraryIngesting, ModelActor {
     private let apiType: ApiType
     private let onProgress: (@Sendable (String) -> Void)?
 
-    /// When true (set by `beginSync`), finishSync prunes albums/playlists not seen during this sync.
+    /// When true (set by `beginSync`), finishSync prunes albums, artists and playlists
+    /// not seen during this sync.
     private var isFullSync = false
     private var seenAlbumIds = Set<String>()
+    private var seenArtistIds = Set<String>()
     private var seenPlaylistIds = Set<String>()
 
     /// Repository and account resolved lazily on the actor: the init runs on the caller's
@@ -54,6 +56,7 @@ public actor SwiftDataLibraryIngester: LibraryIngesting, ModelActor {
         let (repository, _) = try makeSession()
         isFullSync = true
         seenAlbumIds.removeAll()
+        seenArtistIds.removeAll()
         seenPlaylistIds.removeAll()
         try repository.beginBatch()
     }
@@ -67,13 +70,19 @@ public actor SwiftDataLibraryIngester: LibraryIngesting, ModelActor {
                 keepingRemoteIds: seenAlbumIds,
                 context: context
             )
+            // After albums, so an artist whose albums were just removed goes with them.
+            let prunedArtists = try LibraryPruner.pruneArtists(
+                account: account,
+                keepingRemoteIds: seenArtistIds,
+                context: context
+            )
             let prunedPlaylists = try LibraryPruner.prunePlaylists(
                 account: account,
                 keepingRemoteIds: seenPlaylistIds,
                 context: context
             )
-            if prunedAlbums + prunedPlaylists > 0 {
-                onProgress?("Pruned \(prunedAlbums) albums, \(prunedPlaylists) playlists")
+            if prunedAlbums + prunedArtists + prunedPlaylists > 0 {
+                onProgress?("Pruned \(prunedAlbums) albums, \(prunedArtists) artists, \(prunedPlaylists) playlists")
             }
         }
         try backfillArtistCounts(repository: repository, account: account)
@@ -105,6 +114,7 @@ public actor SwiftDataLibraryIngester: LibraryIngesting, ModelActor {
         defer { try? repository.endBatch() }
         var processed = 0
         for item in artists {
+            seenArtistIds.insert(item.id)
             let artist = try repository.getOrCreateArtist(remoteId: item.id, name: item.name, account: account)
             if let albumCount = item.albumCount { artist.albumCount = albumCount }
             if let songCount = item.songCount { artist.songCount = songCount }
@@ -128,6 +138,7 @@ public actor SwiftDataLibraryIngester: LibraryIngesting, ModelActor {
             seenAlbumIds.insert(item.id)
             var artist: Artist?
             if let artistId = item.artistId {
+                seenArtistIds.insert(artistId)
                 artist = try repository.getOrCreateArtist(remoteId: artistId, name: item.artistName ?? "Unknown", account: account)
             }
             let album = try repository.getOrCreateAlbum(
@@ -430,10 +441,21 @@ public actor SwiftDataLibraryIngester: LibraryIngesting, ModelActor {
 
         var remaining = index.entries
         var processed = 0
+        var pruned = 0
         for artist in try repository.fetchArtists(account: account) {
             let entry = remaining.removeValue(forKey: artist.remoteId)
+            let wasCredited = !artist.rolesRaw.isEmpty
             let encoded = ArtistRoleIndex.encode(entry?.roles ?? [])
             if artist.rolesRaw != encoded { artist.rolesRaw = encoded }
+            // Credited before, credited nowhere now, and nothing else holds it: a
+            // credit-only artist the server dropped. The catalog prune keeps these while
+            // their roles stand, so this pass is where they go.
+            if wasCredited, LibraryPruner.isOrphan(artist) {
+                repository.batch?.artists[artist.compoundRemoteId] = nil
+                repository.context.delete(artist)
+                pruned += 1
+                continue
+            }
             if let entry { Self.fillMissingCounts(artist, from: entry) }
             processed += 1
             if processed % 200 == 0 { await Task.yield() }
@@ -448,7 +470,7 @@ public actor SwiftDataLibraryIngester: LibraryIngesting, ModelActor {
             processed += 1
             if processed % 200 == 0 { await Task.yield() }
         }
-        onProgress?("Artist roles: \(index.entries.count)")
+        onProgress?("Artist roles: \(index.entries.count)" + (pruned > 0 ? ", pruned \(pruned) uncredited artists" : ""))
     }
 
     /// Credit-only artists have no albums of their own, so the catalog never counted

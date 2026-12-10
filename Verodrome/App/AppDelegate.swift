@@ -17,6 +17,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         BackgroundLibrarySyncer.register()
         BackgroundLibrarySyncer.scheduleNext()
         observeCarPlayAudioRoute()
+        // Early, so a request from the watch that launched the app is not missed.
+        WatchRemoteController.shared.activate()
         requestSiriAuthorization()
         CarPlayLog.notice("AppDelegate didFinishLaunching")
         return true
@@ -33,14 +35,24 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 
     /// iPhone stays portrait-only so layout width never expands into landscape.
     /// iPad keeps all orientations for split view / Stage Manager.
+    ///
+    /// An iPhone window that is regular in both directions is showing the iPad layout
+    /// (iPhone Duo, unfolded), so it turns like an iPad. No other iPhone reports that
+    /// pair in portrait, so they all stay portrait-only. `MainContainerView` asks for
+    /// this again whenever the size classes change, so folding returns to portrait.
     func application(
         _ application: UIApplication,
         supportedInterfaceOrientationsFor window: UIWindow?
     ) -> UIInterfaceOrientationMask {
         if UIDevice.current.userInterfaceIdiom == .phone {
-            return .portrait
+            return Self.showsPadLayout(window) ? .all : .portrait
         }
         return .all
+    }
+
+    private static func showsPadLayout(_ window: UIWindow?) -> Bool {
+        guard let traits = window?.traitCollection else { return false }
+        return traits.horizontalSizeClass == .regular && traits.verticalSizeClass == .regular
     }
 
     func application(

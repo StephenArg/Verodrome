@@ -7,6 +7,19 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		6D85DF3804ED02869809E700 /* WatchRemoteMessagesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 477B76AAB72B841C16456D28 /* WatchRemoteMessagesTests.swift */; };
+		8BAFE5998DBA8AD1AEE85464 /* WatchRemoteMessages.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7CA6AF93DD0579600222A8F7 /* WatchRemoteMessages.swift */; };
+		D7E5FEEC6A17AFAC1CF67862 /* WatchRemoteMessages.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7CA6AF93DD0579600222A8F7 /* WatchRemoteMessages.swift */; };
+		DAA4B54B07DEB40F42A06436 /* WatchRemoteMessages.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7CA6AF93DD0579600222A8F7 /* WatchRemoteMessages.swift */; };
+		8037C52A43192795E38CD5D2 /* WatchRemoteController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F7994CCCD50D811D6EBFEC33 /* WatchRemoteController.swift */; };
+		F9C3DAD2EB148855DAC76A6F /* WatchRemoteCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE1B4BB2AB8DDFF0E618F83C /* WatchRemoteCatalog.swift */; };
+		09CAA5C913BF203EA01F6D47 /* VerodromeWatchApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = E897E1F37FC85B2612738407 /* VerodromeWatchApp.swift */; };
+		D40178E2653DBD9212CA8E8F /* WatchConnection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 87D8B6AF2B08A1D9E0A415C4 /* WatchConnection.swift */; };
+		1D846134B5BA4C283811641C /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70DBC8B7FA960CF8711C6901 /* RootView.swift */; };
+		90EFD75AC7A77998CA49B7F1 /* BrowseListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD2843A93EEB9E6DA3BFA2CC /* BrowseListView.swift */; };
+		3AD7D35DC7A8E4F39D8DB746 /* NowPlayingScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = B17ACDB50218AF52C84F0FBB /* NowPlayingScreen.swift */; };
+		0BE6CC29CAC7C90FAA9ED14B /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 912BC6D99FBB219FC080F3DC /* Assets.xcassets */; };
+		B696D8606B411E5C673A682B /* VerodromeWatch.app in Embed Watch Content */ = {isa = PBXBuildFile; fileRef = 2470349D4EC029D4C07DFFE0 /* VerodromeWatch.app */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		BCE9D56BA4D8F71526C3E0A8 /* LyricsExplicitMatcherTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABD8C45A93C7E60415B2D9F7 /* LyricsExplicitMatcherTests.swift */; };
 		DE01F78DC6FA193748E502CA /* LyricsExplicitEvaluatorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CDF0E67CB5E9082637D4F1B9 /* LyricsExplicitEvaluatorTests.swift */; };
 		FAC7B34982B6D5F304A1C8E6 /* ExplicitLyricsSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E9C6A23871A5C4E2F390B7D5 /* ExplicitLyricsSettingsView.swift */; };
@@ -148,6 +161,7 @@
 		6EB60446E86F6A6EF398E06D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A400AC51A734F86D8636BD58 /* Assets.xcassets */; };
 		703B9AF788A1EF45352D77E0 /* FavoriteSongIngestTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 900BECBB3FC05714EDB91657 /* FavoriteSongIngestTests.swift */; };
 		A7F0C3E1B2D4A5968E7F1A02 /* ArtistRoleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7F0C3E1B2D4A5968E7F1A01 /* ArtistRoleTests.swift */; };
+		39DB5F6020132E44ACE907D6 /* ArtistPruneTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E9DC410DBA2299E37D40D2F3 /* ArtistPruneTests.swift */; };
 		A7E31C5D90B24F6E8D1A0B01 /* NewestAlbumTracksTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7E31C5D90B24F6E8D1A0B02 /* NewestAlbumTracksTests.swift */; };
 		7207CE4C203F6B2F6D211F87 /* ampache_songs.xml in Resources */ = {isa = PBXBuildFile; fileRef = 4BAEC0CD7BFCE7AE244CE626 /* ampache_songs.xml */; };
 		7327B0C1D0C4CC1591B5DD45 /* PerfTrace.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE923F9322007A37D88EEB25 /* PerfTrace.swift */; };
@@ -346,6 +360,13 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
+		0F249A45BA878ACF66D1430C /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 6762ED07F335E88C9540220C /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 1862AA7A8BD6BC0E0EDBCCFB;
+			remoteInfo = VerodromeWatch;
+		};
 		4AA7B57EA8DA7AA436D56EA2 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = 6762ED07F335E88C9540220C /* Project object */;
@@ -363,6 +384,17 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
+		79E43336451A14C172BB1D4F /* Embed Watch Content */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "$(CONTENTS_FOLDER_PATH)/Watch";
+			dstSubfolderSpec = 16;
+			files = (
+				B696D8606B411E5C673A682B /* VerodromeWatch.app in Embed Watch Content */,
+			);
+			name = "Embed Watch Content";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		1DC8B1875B18452B695ECC82 /* Embed Frameworks */ = {
 			isa = PBXCopyFilesBuildPhase;
 			buildActionMask = 2147483647;
@@ -388,6 +420,18 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		477B76AAB72B841C16456D28 /* WatchRemoteMessagesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchRemoteMessagesTests.swift; sourceTree = "<group>"; };
+		7CA6AF93DD0579600222A8F7 /* WatchRemoteMessages.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchRemoteMessages.swift; sourceTree = "<group>"; };
+		F7994CCCD50D811D6EBFEC33 /* WatchRemoteController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchRemoteController.swift; sourceTree = "<group>"; };
+		DE1B4BB2AB8DDFF0E618F83C /* WatchRemoteCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchRemoteCatalog.swift; sourceTree = "<group>"; };
+		E897E1F37FC85B2612738407 /* VerodromeWatchApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VerodromeWatchApp.swift; sourceTree = "<group>"; };
+		87D8B6AF2B08A1D9E0A415C4 /* WatchConnection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchConnection.swift; sourceTree = "<group>"; };
+		70DBC8B7FA960CF8711C6901 /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
+		CD2843A93EEB9E6DA3BFA2CC /* BrowseListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowseListView.swift; sourceTree = "<group>"; };
+		B17ACDB50218AF52C84F0FBB /* NowPlayingScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NowPlayingScreen.swift; sourceTree = "<group>"; };
+		912BC6D99FBB219FC080F3DC /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		22CC9075FC2F7BCD990F08FF /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		2470349D4EC029D4C07DFFE0 /* VerodromeWatch.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = VerodromeWatch.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A5E2C8F43D6180AEBF5C7391 /* LyricsExplicitEvaluator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LyricsExplicitEvaluator.swift; sourceTree = "<group>"; };
 		E3C0A6D21B4F6E8CAD3A517F /* LyricsExplicitMatcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LyricsExplicitMatcher.swift; sourceTree = "<group>"; };
 		C7A4E0165F83A2C0D17E95B3 /* LyricsExplicitScanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LyricsExplicitScanner.swift; sourceTree = "<group>"; };
@@ -573,6 +617,7 @@
 		8E5A7F871A73C14DC2CEAB63 /* NavidromeVersion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NavidromeVersion.swift; sourceTree = "<group>"; };
 		900BECBB3FC05714EDB91657 /* FavoriteSongIngestTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FavoriteSongIngestTests.swift; sourceTree = "<group>"; };
 		A7F0C3E1B2D4A5968E7F1A01 /* ArtistRoleTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArtistRoleTests.swift; sourceTree = "<group>"; };
+		E9DC410DBA2299E37D40D2F3 /* ArtistPruneTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArtistPruneTests.swift; sourceTree = "<group>"; };
 		A7E31C5D90B24F6E8D1A0B02 /* NewestAlbumTracksTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NewestAlbumTracksTests.swift; sourceTree = "<group>"; };
 		907C4796EF2C179061D0B502 /* PlaybackStallDetector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackStallDetector.swift; sourceTree = "<group>"; };
 		A7F0C3E1B2D4A5968E7F2701 /* AudioVisualizerFeed.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioVisualizerFeed.swift; sourceTree = "<group>"; };
@@ -719,6 +764,13 @@
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
+		EBF521953DD22F814340D396 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		400019F36B62AA73BEE2188B /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
@@ -753,6 +805,37 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		C3E0708CAA8CF9DB740A3066 /* Shared */ = {
+			isa = PBXGroup;
+			children = (
+				7CA6AF93DD0579600222A8F7 /* WatchRemoteMessages.swift */,
+			);
+			path = Shared;
+			sourceTree = "<group>";
+		};
+		176EF6DB8F3361A0F844EB30 /* Watch */ = {
+			isa = PBXGroup;
+			children = (
+				DE1B4BB2AB8DDFF0E618F83C /* WatchRemoteCatalog.swift */,
+				F7994CCCD50D811D6EBFEC33 /* WatchRemoteController.swift */,
+			);
+			path = Watch;
+			sourceTree = "<group>";
+		};
+		F6797242347FD88C25A9FE75 /* VerodromeWatch */ = {
+			isa = PBXGroup;
+			children = (
+				CD2843A93EEB9E6DA3BFA2CC /* BrowseListView.swift */,
+				B17ACDB50218AF52C84F0FBB /* NowPlayingScreen.swift */,
+				70DBC8B7FA960CF8711C6901 /* RootView.swift */,
+				E897E1F37FC85B2612738407 /* VerodromeWatchApp.swift */,
+				87D8B6AF2B08A1D9E0A415C4 /* WatchConnection.swift */,
+				912BC6D99FBB219FC080F3DC /* Assets.xcassets */,
+				22CC9075FC2F7BCD990F08FF /* Info.plist */,
+			);
+			path = VerodromeWatch;
+			sourceTree = "<group>";
+		};
 		08B5F8D3FF986546EAA43742 /* Player */ = {
 			isa = PBXGroup;
 			children = (
@@ -776,6 +859,7 @@
 			children = (
 				B6B992F9B9B091C8B3FE873C /* DeepLinkRouterTests.swift */,
 				84E85A3CCADA6BDC6E1768B8 /* NetworkMonitorTests.swift */,
+				477B76AAB72B841C16456D28 /* WatchRemoteMessagesTests.swift */,
 			);
 			path = Common;
 			sourceTree = "<group>";
@@ -1310,6 +1394,7 @@
 				D7D46C4814ECBF3726E9EE41 /* Navidrome */,
 				D6B60A5A32AEC475E1919B4B /* Subsonic */,
 				900BECBB3FC05714EDB91657 /* FavoriteSongIngestTests.swift */,
+				E9DC410DBA2299E37D40D2F3 /* ArtistPruneTests.swift */,
 				A7F0C3E1B2D4A5968E7F1A01 /* ArtistRoleTests.swift */,
 				A7E31C5D90B24F6E8D1A0B02 /* NewestAlbumTracksTests.swift */,
 				5E9B2C83A8E1507F0B42D6EA /* CredentialFailureTests.swift */,
@@ -1398,6 +1483,7 @@
 				447223D82842993CA7279FCF /* PlayerUI */,
 				A21A6F1EA9643236BF8DDD89 /* Resources */,
 				863FBC80911F1DAAAC736283 /* Screens */,
+				176EF6DB8F3361A0F844EB30 /* Watch */,
 				A400AC51A734F86D8636BD58 /* Assets.xcassets */,
 			);
 			path = Verodrome;
@@ -1428,6 +1514,7 @@
 				042C124F32ED5EB7C66EA8D8 /* Verodrome.app */,
 				5037D46285BED7427F5D10CB /* VerodromeKit.framework */,
 				7B4A837E80B2C8370393876A /* VerodromeKitTests.xctest */,
+				2470349D4EC029D4C07DFFE0 /* VerodromeWatch.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -1438,6 +1525,8 @@
 				E658FBC2332344EE3E69E307 /* Verodrome */,
 				A364445C5B5375E4B5DD363F /* VerodromeKit */,
 				4770AF7BC7AA0A2837D3C1C9 /* VerodromeKitTests */,
+				F6797242347FD88C25A9FE75 /* VerodromeWatch */,
+				C3E0708CAA8CF9DB740A3066 /* Shared */,
 				F22B893083B1B3402778D1B8 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -1490,6 +1579,25 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
+		1862AA7A8BD6BC0E0EDBCCFB /* VerodromeWatch */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 94C9854A38510E7D73E52D49 /* Build configuration list for PBXNativeTarget "VerodromeWatch" */;
+			buildPhases = (
+				3F76C4A53E1450F9E25AC025 /* Sources */,
+				EBF521953DD22F814340D396 /* Frameworks */,
+				00FF828C299A759AE7E45BE4 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = VerodromeWatch;
+			packageProductDependencies = (
+			);
+			productName = VerodromeWatch;
+			productReference = 2470349D4EC029D4C07DFFE0 /* VerodromeWatch.app */;
+			productType = "com.apple.product-type.application";
+		};
 		26A2925C2545510EC2E39D9B /* Verodrome */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 91E4C310976A339343A48029 /* Build configuration list for PBXNativeTarget "Verodrome" */;
@@ -1498,11 +1606,13 @@
 				297FF6AF2CF55AF196357D1B /* Resources */,
 				CFD6B3DE4F85F39CA67A5F65 /* Frameworks */,
 				1DC8B1875B18452B695ECC82 /* Embed Frameworks */,
+				79E43336451A14C172BB1D4F /* Embed Watch Content */,
 			);
 			buildRules = (
 			);
 			dependencies = (
 				D1DA8715E21AD3B7A8F7F8B1 /* PBXTargetDependency */,
+				84D1C6AE4F558E26D18128AB /* PBXTargetDependency */,
 			);
 			name = Verodrome;
 			packageProductDependencies = (
@@ -1579,6 +1689,10 @@
 						DevelopmentTeam = R6WYB662P7;
 						ProvisioningStyle = Automatic;
 					};
+					1862AA7A8BD6BC0E0EDBCCFB = {
+						DevelopmentTeam = R6WYB662P7;
+						ProvisioningStyle = Automatic;
+					};
 				};
 			};
 			buildConfigurationList = D53B531C5DAB7991A9D48538 /* Build configuration list for PBXProject "Verodrome" */;
@@ -1605,11 +1719,20 @@
 				6BFC969033653B695D930570 /* VerodromeKit */,
 				26A2925C2545510EC2E39D9B /* Verodrome */,
 				A1BDFF40563E72B1BEABCA4E /* VerodromeKitTests */,
+				1862AA7A8BD6BC0E0EDBCCFB /* VerodromeWatch */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
+		00FF828C299A759AE7E45BE4 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				0BE6CC29CAC7C90FAA9ED14B /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		297FF6AF2CF55AF196357D1B /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -1655,10 +1778,25 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
+		3F76C4A53E1450F9E25AC025 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				90EFD75AC7A77998CA49B7F1 /* BrowseListView.swift in Sources */,
+				3AD7D35DC7A8E4F39D8DB746 /* NowPlayingScreen.swift in Sources */,
+				1D846134B5BA4C283811641C /* RootView.swift in Sources */,
+				09CAA5C913BF203EA01F6D47 /* VerodromeWatchApp.swift in Sources */,
+				D40178E2653DBD9212CA8E8F /* WatchConnection.swift in Sources */,
+				DAA4B54B07DEB40F42A06436 /* WatchRemoteMessages.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		7D892B41C46E1E9A690FA0D9 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				6D85DF3804ED02869809E700 /* WatchRemoteMessagesTests.swift in Sources */,
+				8BAFE5998DBA8AD1AEE85464 /* WatchRemoteMessages.swift in Sources */,
 				A7F19DC38EB1E5B7C6821752 /* AmpacheParserTests.swift in Sources */,
 				02D4B16F2E7C94038F9D5B47 /* ArtistTopSongsTests.swift in Sources */,
 				92496BE9C475D9A29A6A9EBC /* ArtworkCacheTests.swift in Sources */,
@@ -1671,6 +1809,7 @@
 				B621508BB9646E898D36D70D /* DownloadManagerTests.swift in Sources */,
 				079947E1BA6465E49C7EF9A6 /* DownloadedShuffleSessionTests.swift in Sources */,
 				703B9AF788A1EF45352D77E0 /* FavoriteSongIngestTests.swift in Sources */,
+				39DB5F6020132E44ACE907D6 /* ArtistPruneTests.swift in Sources */,
 				A7F0C3E1B2D4A5968E7F1A02 /* ArtistRoleTests.swift in Sources */,
 				A7E31C5D90B24F6E8D1A0B01 /* NewestAlbumTracksTests.swift in Sources */,
 				C2A121CA7938526850E369A6 /* FilePlayerQueueStoreTests.swift in Sources */,
@@ -1865,6 +2004,9 @@
 				EC3187F9BB654C251D37C3BD /* AlbumsView.swift in Sources */,
 				8A1BEA3C4CF07346C4EB5BD3 /* AlphabetIndex.swift in Sources */,
 				A49585CC89173477BF01785B /* AppDelegate.swift in Sources */,
+				F9C3DAD2EB148855DAC76A6F /* WatchRemoteCatalog.swift in Sources */,
+				8037C52A43192795E38CD5D2 /* WatchRemoteController.swift in Sources */,
+				D7E5FEEC6A17AFAC1CF67862 /* WatchRemoteMessages.swift in Sources */,
 				CCFF415B78834692E7F51AF1 /* AppIconSettingsView.swift in Sources */,
 				F0A4879EAD77D6F40954D165 /* AppRouter.swift in Sources */,
 				6A95D35A6027E1ACB3713002 /* AppearanceSettingsView.swift in Sources */,
@@ -1975,6 +2117,11 @@
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
+		84D1C6AE4F558E26D18128AB /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 1862AA7A8BD6BC0E0EDBCCFB /* VerodromeWatch */;
+			targetProxy = 0F249A45BA878ACF66D1430C /* PBXContainerItemProxy */;
+		};
 		9687787011A8FE0292C575BF /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
 			target = 6BFC969033653B695D930570 /* VerodromeKit */;
@@ -1988,6 +2135,56 @@
 /* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
+		2E14E2E8819442A5D5655135 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 21;
+				DEVELOPMENT_TEAM = R6WYB662P7;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = VerodromeWatch/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.18;
+				PRODUCT_BUNDLE_IDENTIFIER = com.verodrome.app.watchkitapp;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 10.0;
+			};
+			name = Debug;
+		};
+		6A6EAF0A67224A952972EBCE /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 21;
+				DEVELOPMENT_TEAM = R6WYB662P7;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = VerodromeWatch/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.18;
+				PRODUCT_BUNDLE_IDENTIFIER = com.verodrome.app.watchkitapp;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 10.0;
+			};
+			name = Release;
+		};
 		04DF6921062FAE2A86129215 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -2079,7 +2276,7 @@
 				CODE_SIGN_ENTITLEMENTS = Verodrome/Resources/Verodrome.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 19;
+				CURRENT_PROJECT_VERSION = 21;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Verodrome/Resources/Info.plist;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.music";
@@ -2104,7 +2301,7 @@
 				CODE_SIGN_ENTITLEMENTS = Verodrome/Resources/Verodrome.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 19;
+				CURRENT_PROJECT_VERSION = 21;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Verodrome/Resources/Info.plist;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.music";
@@ -2246,6 +2443,15 @@
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
+		94C9854A38510E7D73E52D49 /* Build configuration list for PBXNativeTarget "VerodromeWatch" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				2E14E2E8819442A5D5655135 /* Debug */,
+				6A6EAF0A67224A952972EBCE /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
 		0CA9FF1A828ABC1A80234CD4 /* Build configuration list for PBXNativeTarget "VerodromeKit" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (

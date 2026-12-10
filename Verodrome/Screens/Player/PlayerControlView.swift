@@ -4,24 +4,56 @@ import VerodromeKit
 
 /// Phone-sized chrome by default. iPad uses a larger transport and bottom bar;
 /// the cover then takes whatever height is left.
-enum PlayerChrome {
-    static var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
+///
+/// Read it from the environment (`@Environment(\.playerChrome)`), not from the device:
+/// an iPhone with an iPad-sized screen (iPhone Duo, unfolded) gets the large chrome
+/// too, and goes back to phone sizes when it is folded.
+struct PlayerChrome: Equatable {
+    /// True on iPad, and on an iPhone whose window is regular in both directions.
+    /// No other iPhone reports regular width and regular height together, so every
+    /// other iPhone keeps phone sizes exactly as before.
+    let isLarge: Bool
 
-    static var playDiameter: CGFloat { isPad ? 92 : 72 }
-    static var skipIconSize: CGFloat { isPad ? 36 : 28 }
-    static var sideIconSize: CGFloat { isPad ? 28 : 22 }
-    static var controlSpacing: CGFloat { isPad ? 44 : 36 }
-    static var statusDotSize: CGFloat { isPad ? 5 : 4 }
-    static var statusDotSpacing: CGFloat { isPad ? 6 : 5 }
+    init(isLarge: Bool) {
+        self.isLarge = isLarge
+    }
 
-    static var bottomIconFrame: CGFloat { isPad ? 34 : 24 }
-    static var bottomIconFont: Font { isPad ? .title2 : .title3 }
-    static var bottomGlyphSize: CGFloat { isPad ? 22 : 17 }
-    static var bottomBarSpacing: CGFloat { isPad ? 36 : 28 }
-    static var bottomBarTopPadding: CGFloat { isPad ? 28 : 20 }
-    static var bottomBarBottomPadding: CGFloat { isPad ? 22 : 16 }
+    init(
+        idiom: UIUserInterfaceIdiom,
+        horizontalSizeClass: UserInterfaceSizeClass?,
+        verticalSizeClass: UserInterfaceSizeClass?
+    ) {
+        self.isLarge = idiom == .pad
+            || (horizontalSizeClass == .regular && verticalSizeClass == .regular)
+    }
 
-    static var heroTopPadding: CGFloat { isPad ? 8 : 24 }
+    var playDiameter: CGFloat { isLarge ? 92 : 72 }
+    var skipIconSize: CGFloat { isLarge ? 36 : 28 }
+    var sideIconSize: CGFloat { isLarge ? 28 : 22 }
+    var controlSpacing: CGFloat { isLarge ? 44 : 36 }
+    var statusDotSize: CGFloat { isLarge ? 5 : 4 }
+    var statusDotSpacing: CGFloat { isLarge ? 6 : 5 }
+
+    var bottomIconFrame: CGFloat { isLarge ? 34 : 24 }
+    var bottomIconFont: Font { isLarge ? .title2 : .title3 }
+    var bottomGlyphSize: CGFloat { isLarge ? 22 : 17 }
+    var bottomBarSpacing: CGFloat { isLarge ? 36 : 28 }
+    var bottomBarTopPadding: CGFloat { isLarge ? 28 : 20 }
+    var bottomBarBottomPadding: CGFloat { isLarge ? 22 : 16 }
+
+    var heroTopPadding: CGFloat { isLarge ? 8 : 24 }
+}
+
+extension EnvironmentValues {
+    /// Derived from the size classes in effect, so a view that reads it redraws when a
+    /// foldable is opened or closed.
+    var playerChrome: PlayerChrome {
+        PlayerChrome(
+            idiom: UIDevice.current.userInterfaceIdiom,
+            horizontalSizeClass: horizontalSizeClass,
+            verticalSizeClass: verticalSizeClass
+        )
+    }
 }
 
 struct PlayerControlView: View {
@@ -42,12 +74,14 @@ struct PlayerControlView: View {
 
     /// Match Spotify-style control row proportions from the reference.
     /// iPad uses `PlayerChrome` so the transport reads at tablet size.
-    private var playDiameter: CGFloat { PlayerChrome.playDiameter }
-    private var skipIconSize: CGFloat { PlayerChrome.skipIconSize }
-    private var sideIconSize: CGFloat { PlayerChrome.sideIconSize }
-    private var controlSpacing: CGFloat { PlayerChrome.controlSpacing }
-    private var statusDotSize: CGFloat { PlayerChrome.statusDotSize }
-    private var statusDotSpacing: CGFloat { PlayerChrome.statusDotSpacing }
+    @Environment(\.playerChrome) private var chrome
+
+    private var playDiameter: CGFloat { chrome.playDiameter }
+    private var skipIconSize: CGFloat { chrome.skipIconSize }
+    private var sideIconSize: CGFloat { chrome.sideIconSize }
+    private var controlSpacing: CGFloat { chrome.controlSpacing }
+    private var statusDotSize: CGFloat { chrome.statusDotSize }
+    private var statusDotSpacing: CGFloat { chrome.statusDotSpacing }
     /// One lap each for dot → line → dot.
     private let shuffleOrbitLapDuration: TimeInterval = 0.42
     private var shuffleOrbitDuration: TimeInterval { shuffleOrbitLapDuration * 3 }
