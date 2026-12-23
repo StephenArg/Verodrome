@@ -92,6 +92,7 @@ final class QueueListModel: ObservableObject {
         player?.moveUserQueued(from: source, to: destination)
     }
     func removeUserQueued(at offsets: IndexSet) { player?.removeUserQueued(at: offsets) }
+    func clear() { player?.clearQueue() }
     func addToQueueTemporarily(_ items: [QueueItem], at insertAt: Int? = nil) {
         player?.addToQueueTemporarily(items, at: insertAt)
     }

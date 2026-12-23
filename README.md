@@ -49,7 +49,7 @@ Verodrome is a native iPhone, iPad and CarPlay music player for your self-hosted
 ### Queue & radio
 
 - Drag to reorder. Songs you add with **Add to Queue** go in their own section and leave the queue after they play.
-- The queue is saved and restored when you reopen the app.
+- The queue is saved and restored when you reopen the app. **Clear** on the queue screen empties it, and so does **Clear Queue** in Playback settings.
 - **Continue on another device** (Navidrome and other Subsonic servers that store a queue): stop on one device, open Verodrome on another, and tap **Resume** to pick up at the same song and position. Turn it off in Playback settings.
 - **Shuffle All** across the whole library, or only your downloads.
 - **Song radio**: start a radio of similar songs from the server, from any song or from the player.

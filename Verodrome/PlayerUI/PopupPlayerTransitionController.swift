@@ -44,8 +44,10 @@ enum PopupPlayerPresenter {
         attemptPresent(host, attempt: 0)
     }
 
+    /// Asks the presenter, not the player: a controller with a sheet of its own open, such
+    /// as the queue, would close only that sheet and stay up.
     static func dismiss() {
-        existingHost()?.dismiss(animated: true)
+        existingHost()?.presentingViewController?.dismiss(animated: true)
     }
 
     /// Retries instead of hanging the presentation off `transitionCoordinator`'s

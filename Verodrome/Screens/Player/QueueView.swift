@@ -2,6 +2,39 @@ import SwiftUI
 import UIKit
 import VerodromeKit
 
+/// Empties the queue after asking. The question belongs to the button, so it points at it
+/// wherever the button is shown.
+struct ClearQueueButton: View {
+    @EnvironmentObject private var queueList: QueueListModel
+
+    let title: String
+    var onClear: (() -> Void)? = nil
+
+    @State private var isConfirming = false
+
+    var body: some View {
+        Button(title, role: .destructive) { isConfirming = true }
+            .disabled(queueList.queue.isEmpty)
+            .accessibilityLabel("Clear Queue")
+            .confirmationDialog("Clear Queue?", isPresented: $isConfirming, titleVisibility: .visible) {
+                Button("Clear Queue", role: .destructive) {
+                    queueList.clear()
+                    onClear?()
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text(message)
+            }
+    }
+
+    private var message: String {
+        let count = queueList.queue.count
+        return count == 1
+            ? "This stops playback and removes the only track from the queue."
+            : "This stops playback and removes all \(count) tracks from the queue."
+    }
+}
+
 struct QueueView: View {
     /// Narrow queue identity — not the full `PlayerViewModel`, so lyrics / EQ / progress
     /// ticks don't rebuild every row while scrolling.
@@ -9,6 +42,8 @@ struct QueueView: View {
 
     /// Dismisses the hosting sheet (full-player queue). Nil when embedded (e.g. iPad inspector).
     var onDismiss: (() -> Void)? = nil
+    /// Called after Clear empties the queue, for a host with nothing left to show.
+    var onClear: (() -> Void)? = nil
 
     /// Toolbar Edit toggle. Off: row overflow menus. On: reorder grips and remove buttons.
     /// Owned as real state rather than a read-only binding: List drives it to `.transient`
@@ -146,7 +181,13 @@ struct QueueView: View {
             }
         }
         .toolbar {
+            // The iPad inspector shares its bar with the screen beside it, whose leading
+            // edge is nowhere near the queue. There Clear sits next to Edit instead.
+            if onDismiss != nil, !queueList.queue.isEmpty {
+                ToolbarItem(placement: .topBarLeading) { clearButton }
+            }
             ToolbarItemGroup(placement: .topBarTrailing) {
+                if onDismiss == nil, !queueList.queue.isEmpty { clearButton }
                 if showsEditButton {
                     Button(isEditing ? "Done" : "Edit") {
                         withAnimation { editMode = isEditing ? .inactive : .active }
@@ -157,6 +198,10 @@ struct QueueView: View {
                 }
             }
         }
+    }
+
+    private var clearButton: some View {
+        ClearQueueButton(title: "Clear", onClear: onClear)
     }
 
     // MARK: - Rows

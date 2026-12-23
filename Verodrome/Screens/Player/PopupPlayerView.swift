@@ -74,7 +74,10 @@ struct PopupPlayerView: View {
                 switch panel {
                 case .queue:
                     NavigationStack {
-                        QueueView(onDismiss: { bottomPanel = nil })
+                        QueueView(
+                            onDismiss: { bottomPanel = nil },
+                            onClear: { router.showFullPlayer = false }
+                        )
                             .navigationTitle("Queue")
                     }
                     .presentationDetents([.large])

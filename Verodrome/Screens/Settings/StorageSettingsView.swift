@@ -3,7 +3,6 @@ import VerodromeKit
 
 struct StorageSettingsView: View {
     @EnvironmentObject private var settings: SettingsStore
-    @EnvironmentObject private var player: PlayerViewModel
     @EnvironmentObject private var account: AccountStore
 
     @State private var temporaryBytes: Int64 = 0
@@ -16,7 +15,6 @@ struct StorageSettingsView: View {
     @State private var isRefreshing = false
     @State private var isClearing = false
     @State private var showClearArtworkConfirm = false
-    @State private var showClearQueueConfirm = false
     @State private var showClearPopularConfirm = false
     @State private var statusMessage: String?
 
@@ -173,17 +171,6 @@ struct StorageSettingsView: View {
             } footer: {
                 Text("Cached cover art on this device. Clearing frees space; artwork will download again when needed.")
             }
-
-            Section {
-                Button("Clear Queue", role: .destructive) {
-                    showClearQueueConfirm = true
-                }
-                .disabled(player.queue.isEmpty)
-            } header: {
-                Text("Queue")
-            } footer: {
-                Text("Verodrome reopens on the queue you left playing. Clearing it stops playback and starts the next launch empty.")
-            }
         }
         .verodromePlainList()
         .navigationTitle("Storage")
@@ -216,18 +203,6 @@ struct StorageSettingsView: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("This removes \(byteFormatter.string(fromByteCount: artworkBytes)) of downloaded cover art from this device.")
-        }
-        .confirmationDialog(
-            "Clear Queue?",
-            isPresented: $showClearQueueConfirm,
-            titleVisibility: .visible
-        ) {
-            Button("Clear Queue", role: .destructive) {
-                player.clearQueue()
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("This stops playback and removes all \(player.queue.count) tracks from the queue.")
         }
     }
 

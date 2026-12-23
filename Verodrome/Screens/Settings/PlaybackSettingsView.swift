@@ -73,6 +73,12 @@ struct PlaybackSettingsView: View {
             }
 
             Section {
+                ClearQueueButton(title: "Clear Queue")
+            } footer: {
+                Text("Verodrome reopens on the queue you left playing. Clearing it stops playback and starts the next launch empty.")
+            }
+
+            Section {
                 Toggle("Replay Gain", isOn: $settings.replayGainEnabled)
                     .onChange(of: settings.replayGainEnabled) { _, isOn in
                         settings.save()
