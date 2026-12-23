@@ -313,18 +313,23 @@ struct MiniPlayerContainerView: View {
     @EnvironmentObject private var nowPlaying: NowPlayingModel
 
     var body: some View {
-        MiniPlayerBar()
-            .padding(.horizontal, 12)
-            .padding(.bottom, 8)
-            .transition(
-                .asymmetric(
-                    insertion: .move(edge: .bottom).combined(with: .opacity).combined(with: .scale(scale: 0.96, anchor: .bottom)),
-                    removal: .move(edge: .bottom).combined(with: .opacity)
+        VStack(spacing: 0) {
+            QueueResumeSlot()
+                .padding(.horizontal, 12)
+
+            MiniPlayerBar()
+                .padding(.horizontal, 12)
+                .padding(.bottom, 8)
+                .transition(
+                    .asymmetric(
+                        insertion: .move(edge: .bottom).combined(with: .opacity).combined(with: .scale(scale: 0.96, anchor: .bottom)),
+                        removal: .move(edge: .bottom).combined(with: .opacity)
+                    )
                 )
-            )
-            .animation(
-                .spring(response: 0.42, dampingFraction: 0.84),
-                value: nowPlaying.currentItem?.id
-            )
+                .animation(
+                    .spring(response: 0.42, dampingFraction: 0.84),
+                    value: nowPlaying.currentItem?.id
+                )
+        }
     }
 }

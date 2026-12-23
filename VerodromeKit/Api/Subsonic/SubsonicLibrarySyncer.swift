@@ -404,6 +404,19 @@ extension SubsonicLibrarySyncer: TopSongProviding {
     }
 }
 
+extension SubsonicLibrarySyncer: PlayQueueSyncing {
+    @discardableResult
+    public func savePlayQueue(_ snapshot: PlayQueueSnapshot) async throws -> PlayQueueSnapshot {
+        try CommonLibrarySyncer.requireNetwork(isConnected: isConnected())
+        return try await server.savePlayQueue(snapshot)
+    }
+
+    public func fetchPlayQueue() async throws -> RemotePlayQueue? {
+        try CommonLibrarySyncer.requireNetwork(isConnected: isConnected())
+        return try await server.fetchPlayQueue()
+    }
+}
+
 extension SubsonicLibrarySyncer: RandomSongProviding {
     /// Navidrome's native list endpoint pages a seeded random ordering, so it can be
     /// asked for as much as any other bulk page. Plain Subsonic tops out at 500.

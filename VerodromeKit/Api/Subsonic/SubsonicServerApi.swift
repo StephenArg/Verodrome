@@ -29,6 +29,8 @@ public final class SubsonicServerApi: @unchecked Sendable {
     /// Ping `type=` / `serverVersion=`. Used to rewrite media-file IDs on Navidrome 0.64+.
     public private(set) var productName: String?
     public private(set) var productVersion: String?
+    /// `getOpenSubsonicExtensions`, asked for once per sign-in.
+    private var knownExtensions: Set<String>?
 
     public init(
         baseURL: URL = URL(string: "http://localhost")!,
@@ -72,6 +74,7 @@ public final class SubsonicServerApi: @unchecked Sendable {
             tokenSalt = nil
         }
 
+        knownExtensions = nil
         let data = try await request(method: "ping")
         isAuthenticated = true
         let info = try SubsonicParsers.parseServerInfo(data: data)
@@ -94,6 +97,36 @@ public final class SubsonicServerApi: @unchecked Sendable {
     /// account is stored under their name.
     public func getTokenUsername() async throws -> String? {
         try SubsonicParsers.parseTokenUsername(data: try await request(method: "tokenInfo"))
+    }
+
+    /// Names of the OpenSubsonic extensions this server offers. Empty for a server that
+    /// doesn't know the call; a request that never got an answer throws and is asked again.
+    func openSubsonicExtensions() async throws -> Set<String> {
+        if let knownExtensions { return knownExtensions }
+        let names: Set<String>
+        do {
+            names = try SubsonicParsers.parseExtensions(data: try await request(method: "getOpenSubsonicExtensions"))
+        } catch where Self.meansUnsupported(error)
+            || (error is XmlParseError && !CredentialFailure.matches(error)) {
+            names = []
+        }
+        knownExtensions = names
+        return names
+    }
+
+    /// Whether the server answered that it doesn't have a method, as opposed to failing at
+    /// it. Code 0 is left out: it also covers passing faults, such as a busy database.
+    static func meansUnsupported(_ error: Error) -> Bool {
+        switch error {
+        case BackendApiError.notImplemented:
+            return true
+        case BackendApiError.http(let status, _):
+            return [404, 405, 410].contains(status)
+        case XmlParseError.serverError(let code, _):
+            return code == 30 || code == 70
+        default:
+            return false
+        }
     }
 
     // MARK: - Library reads
@@ -257,6 +290,56 @@ public final class SubsonicServerApi: @unchecked Sendable {
         try await request(method: "getLyrics", parameters: ["artist": artist, "title": title])
     }
 
+    // MARK: - Play queue
+
+    /// Songs one `savePlayQueue` carries in a URL. It replaces the whole queue, so unlike
+    /// playlist writes it can't be split up. See `playlistWriteBatchSize` for the number.
+    static let playQueueURLLimit = 150
+
+    /// The index-based call where the server has it: the classic one names the playing song
+    /// by id, which is ambiguous when a song is queued twice.
+    func savePlayQueue(_ snapshot: PlayQueueSnapshot) async throws -> PlayQueueSnapshot {
+        let extensions = try await openSubsonicExtensions()
+        // This client is shared by every account on the server, so a save cancelled by an
+        // account change must not go on to be signed as the next user.
+        try Task.checkCancellation()
+
+        let usesForm = extensions.contains("formPost")
+        var sent = usesForm
+            ? snapshot
+            : snapshot.windowed(limit: Self.playQueueURLLimit, behind: Self.playQueueURLLimit / 10)
+        sent.songIds = sent.songIds.map(songIdForRequest)
+        guard sent.songIds.indices.contains(sent.currentIndex) else { return sent }
+
+        var parameters = ["position": String(sent.positionMs)]
+        let method: String
+        if extensions.contains("indexBasedQueue") {
+            method = "savePlayQueueByIndex"
+            parameters["currentIndex"] = String(sent.currentIndex)
+        } else {
+            method = "savePlayQueue"
+            let current = sent.songIds[sent.currentIndex]
+            parameters["current"] = current
+            // The server will hand back the first match.
+            sent.currentIndex = sent.songIds.firstIndex(of: current) ?? sent.currentIndex
+        }
+        _ = try await request(
+            method: method,
+            parameters: parameters,
+            repeating: ["id": sent.songIds],
+            asForm: usesForm
+        )
+        return sent
+    }
+
+    func fetchPlayQueue() async throws -> RemotePlayQueue? {
+        let byIndex = try await openSubsonicExtensions().contains("indexBasedQueue")
+        try Task.checkCancellation()
+        return try SubsonicParsers.parsePlayQueue(
+            data: try await request(method: byIndex ? "getPlayQueueByIndex" : "getPlayQueue")
+        )
+    }
+
     public func createPlaylist(name: String, songIds: [String] = []) async throws -> Data {
         // Subsonic takes repeated `songId=` values, not `songId[0]=`. Navidrome's
         // `Strings("songId")` only sees the bare name, so indexed keys were ignored and
@@ -389,10 +472,11 @@ public final class SubsonicServerApi: @unchecked Sendable {
     public func request(
         method: String,
         parameters: [String: String] = [:],
-        repeating: [String: [String]] = [:]
+        repeating: [String: [String]] = [:],
+        asForm: Bool = false
     ) async throws -> Data {
         let url = try buildURL(method: method, parameters: parameters, repeating: repeating)
-        let response = await session.request(url)
+        let response = await session.request(asForm ? Self.formRequest(url) : URLRequest(url: url))
             .validate(statusCode: 200..<300)
             .serializingData()
             .response
@@ -459,6 +543,20 @@ public final class SubsonicServerApi: @unchecked Sendable {
         components?.queryItems = Self.queryItems(parameters: params, repeating: repeating)
         guard let url = components?.url else { throw BackendApiError.invalidURL }
         return url
+    }
+
+    /// Moves a call's query into a POST body (OpenSubsonic `formPost`), for parameter lists
+    /// too long for a URL.
+    static func formRequest(_ url: URL) -> URLRequest {
+        var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        // A form reads "+" as a space, and `URLComponents` leaves it bare.
+        let body = (components?.percentEncodedQuery ?? "").replacingOccurrences(of: "+", with: "%2B")
+        components?.query = nil
+        var request = URLRequest(url: components?.url ?? url)
+        request.httpMethod = "POST"
+        request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        request.httpBody = Data(body.utf8)
+        return request
     }
 
     /// Builds the query list for a Subsonic call. `repeating` is how multi-value fields

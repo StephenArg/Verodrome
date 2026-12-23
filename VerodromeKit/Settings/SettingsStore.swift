@@ -69,6 +69,7 @@ public final class SettingsStore: ObservableObject {
     @Published public var gaplessPlaybackEnabled: Bool = true
     /// When the queue runs low, append similar-song radio so listening can continue.
     @Published public var radioContinuationEnabled: Bool = true
+    @Published public var queueSyncEnabled: Bool = true
     @Published public var crossfadeEnabled: Bool = false
     @Published public var crossfadeDurationSeconds: Double = 3
     @Published public var replayGainEnabled: Bool = false
@@ -127,6 +128,7 @@ public final class SettingsStore: ObservableObject {
         var cacheLimitBytes: Int64
         var gaplessPlaybackEnabled: Bool
         var radioContinuationEnabled: Bool
+        var queueSyncEnabled: Bool
         var crossfadeEnabled: Bool
         var crossfadeDurationSeconds: Double
         var replayGainEnabled: Bool
@@ -182,6 +184,7 @@ public final class SettingsStore: ObservableObject {
             cacheLimitBytes: Int64,
             gaplessPlaybackEnabled: Bool,
             radioContinuationEnabled: Bool,
+            queueSyncEnabled: Bool,
             crossfadeEnabled: Bool,
             crossfadeDurationSeconds: Double,
             replayGainEnabled: Bool,
@@ -236,6 +239,7 @@ public final class SettingsStore: ObservableObject {
             self.cacheLimitBytes = cacheLimitBytes
             self.gaplessPlaybackEnabled = gaplessPlaybackEnabled
             self.radioContinuationEnabled = radioContinuationEnabled
+            self.queueSyncEnabled = queueSyncEnabled
             self.crossfadeEnabled = crossfadeEnabled
             self.crossfadeDurationSeconds = crossfadeDurationSeconds
             self.replayGainEnabled = replayGainEnabled
@@ -292,6 +296,7 @@ public final class SettingsStore: ObservableObject {
             case cacheLimitBytes
             case gaplessPlaybackEnabled
             case radioContinuationEnabled
+            case queueSyncEnabled
             case crossfadeEnabled
             case crossfadeDurationSeconds
             case replayGainEnabled
@@ -361,6 +366,7 @@ public final class SettingsStore: ObservableObject {
             cacheLimitBytes = try c.decodeIfPresent(Int64.self, forKey: .cacheLimitBytes) ?? PlayableCacheLimit.default.rawValue
             gaplessPlaybackEnabled = try c.decodeIfPresent(Bool.self, forKey: .gaplessPlaybackEnabled) ?? true
             radioContinuationEnabled = try c.decodeIfPresent(Bool.self, forKey: .radioContinuationEnabled) ?? true
+            queueSyncEnabled = try c.decodeIfPresent(Bool.self, forKey: .queueSyncEnabled) ?? true
             crossfadeEnabled = try c.decodeIfPresent(Bool.self, forKey: .crossfadeEnabled) ?? false
             crossfadeDurationSeconds = try c.decodeIfPresent(Double.self, forKey: .crossfadeDurationSeconds) ?? 3
             replayGainEnabled = try c.decodeIfPresent(Bool.self, forKey: .replayGainEnabled) ?? false
@@ -433,6 +439,7 @@ public final class SettingsStore: ObservableObject {
             try c.encode(cacheLimitBytes, forKey: .cacheLimitBytes)
             try c.encode(gaplessPlaybackEnabled, forKey: .gaplessPlaybackEnabled)
             try c.encode(radioContinuationEnabled, forKey: .radioContinuationEnabled)
+            try c.encode(queueSyncEnabled, forKey: .queueSyncEnabled)
             try c.encode(crossfadeEnabled, forKey: .crossfadeEnabled)
             try c.encode(crossfadeDurationSeconds, forKey: .crossfadeDurationSeconds)
             try c.encode(replayGainEnabled, forKey: .replayGainEnabled)
@@ -517,6 +524,7 @@ public final class SettingsStore: ObservableObject {
             cacheLimitBytes: cacheLimitBytes,
             gaplessPlaybackEnabled: gaplessPlaybackEnabled,
             radioContinuationEnabled: radioContinuationEnabled,
+            queueSyncEnabled: queueSyncEnabled,
             crossfadeEnabled: crossfadeEnabled,
             crossfadeDurationSeconds: crossfadeDurationSeconds,
             replayGainEnabled: replayGainEnabled,
@@ -568,6 +576,7 @@ public final class SettingsStore: ObservableObject {
         user.downloadTranscodeQuality = downloadTranscodeQuality
         user.gaplessPlaybackEnabled = gaplessPlaybackEnabled
         user.radioContinuationEnabled = radioContinuationEnabled
+        user.queueSyncEnabled = queueSyncEnabled
         user.crossfadeEnabled = crossfadeEnabled
         user.crossfadeDurationSeconds = crossfadeDurationSeconds
         user.replayGainEnabled = replayGainEnabled
@@ -606,6 +615,7 @@ public final class SettingsStore: ObservableObject {
         downloadTranscodeQuality = settings.downloadTranscodeQuality
         gaplessPlaybackEnabled = settings.gaplessPlaybackEnabled
         radioContinuationEnabled = settings.radioContinuationEnabled
+        queueSyncEnabled = settings.queueSyncEnabled
         crossfadeEnabled = settings.crossfadeEnabled
         crossfadeDurationSeconds = settings.crossfadeDurationSeconds
         replayGainEnabled = settings.replayGainEnabled
@@ -728,6 +738,7 @@ public final class SettingsStore: ObservableObject {
             cacheLimitBytes = snapshot.cacheLimitBytes
             gaplessPlaybackEnabled = snapshot.gaplessPlaybackEnabled
             radioContinuationEnabled = snapshot.radioContinuationEnabled
+            queueSyncEnabled = snapshot.queueSyncEnabled
             crossfadeEnabled = snapshot.crossfadeEnabled
             crossfadeDurationSeconds = snapshot.crossfadeDurationSeconds
             replayGainEnabled = snapshot.replayGainEnabled
@@ -761,6 +772,7 @@ public final class SettingsStore: ObservableObject {
         downloadTranscodeQuality = user.downloadTranscodeQuality
         gaplessPlaybackEnabled = user.gaplessPlaybackEnabled
         radioContinuationEnabled = user.radioContinuationEnabled
+        queueSyncEnabled = user.queueSyncEnabled
         crossfadeEnabled = user.crossfadeEnabled
         crossfadeDurationSeconds = user.crossfadeDurationSeconds
         replayGainEnabled = user.replayGainEnabled
@@ -802,6 +814,7 @@ public final class SettingsStore: ObservableObject {
         user.downloadTranscodeQuality = downloadTranscodeQuality
         user.gaplessPlaybackEnabled = gaplessPlaybackEnabled
         user.radioContinuationEnabled = radioContinuationEnabled
+        user.queueSyncEnabled = queueSyncEnabled
         user.crossfadeEnabled = crossfadeEnabled
         user.crossfadeDurationSeconds = crossfadeDurationSeconds
         user.replayGainEnabled = replayGainEnabled

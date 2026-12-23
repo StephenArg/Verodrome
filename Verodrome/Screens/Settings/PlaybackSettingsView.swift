@@ -57,10 +57,17 @@ struct PlaybackSettingsView: View {
             }
 
             Section {
-                Toggle("Auto Radio Continuation", isOn: $settings.radioContinuationEnabled)
-                    .onChange(of: settings.radioContinuationEnabled) { _, _ in settings.save() }
+                Toggle("Continue on Other Devices", isOn: $settings.queueSyncEnabled)
+                    .onChange(of: settings.queueSyncEnabled) { _, _ in settings.save() }
             } header: {
                 Text("Queue")
+            } footer: {
+                Text("Your server keeps the queue you are playing. Open Verodrome on another device that uses the same account and it offers to continue from the same place. Other apps that store a queue on the server share it too.")
+            }
+
+            Section {
+                Toggle("Auto Radio Continuation", isOn: $settings.radioContinuationEnabled)
+                    .onChange(of: settings.radioContinuationEnabled) { _, _ in settings.save() }
             } footer: {
                 Text("When a queue of songs is nearly finished and Repeat is off, Verodrome appends a radio section of similar songs from the server. For artist queues it keeps related artists (not the same catalog again) and can pad with other artists in matching genres when similar results are thin. Turn this off to stop at the end of the original queue.")
             }

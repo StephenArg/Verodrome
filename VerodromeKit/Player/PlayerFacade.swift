@@ -252,6 +252,17 @@ public final class PlayerFacadeImpl: ObservableObject, PlayerFacade {
     }
 
     public func play(items: [QueueItem], startAt: Int, shuffle: ShuffleMode?, origin: QueueOrigin?) async {
+        await play(items: items, startAt: startAt, position: 0, shuffle: shuffle, origin: origin)
+    }
+
+    /// `position` is how far into the first track playback starts.
+    func play(
+        items: [QueueItem],
+        startAt: Int,
+        position: TimeInterval,
+        shuffle: ShuffleMode? = nil,
+        origin: QueueOrigin? = nil
+    ) async {
         PlayTrace.mark("PlayerFacade.play", details: "count=\(items.count) startAt=\(startAt)")
         if origin?.supportsShuffle != true {
             // Shuffle All / song / genre queues have no restorable order.
@@ -262,7 +273,7 @@ public final class PlayerFacadeImpl: ObservableObject, PlayerFacade {
         if origin?.supportsRepeatAll != true, audioPlayer.queueHandler.repeatMode == .all {
             audioPlayer.queueHandler.setRepeat(.off)
         }
-        await audioPlayer.play(items: items, startAt: startAt, origin: origin)
+        await audioPlayer.play(items: items, startAt: startAt, position: position, origin: origin)
         PlayTrace.mark("PlayerFacade.play — audioPlayer returned; refreshPublished")
         refreshPublished()
         PlayTrace.mark("PlayerFacade.refreshPublished done")

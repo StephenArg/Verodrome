@@ -23,6 +23,7 @@ struct VerodromeApp: App {
                 .environmentObject(kit.settings)
                 .environmentObject(kit.accountStore)
                 .environmentObject(kit.librarySync)
+                .environmentObject(kit.remoteQueue)
                 .environmentObject(player)
                 .environmentObject(player.progress)
                 .environmentObject(player.nowPlaying)
@@ -40,6 +41,7 @@ struct VerodromeApp: App {
                     radioContinuation.attach(player: player, shuffleAll: shuffleAll)
                     WatchRemoteController.shared.libraryDidStart()
                     themeManager.applyTheme()
+                    await kit.remoteQueue.check()
                 }
                 .overlay {
                     if kit.isRemappingCanonicalIds {
@@ -58,6 +60,8 @@ struct VerodromeApp: App {
                 }
                 .onChange(of: scenePhase) { _, phase in
                     switch phase {
+                    case .active:
+                        Task { await kit.remoteQueue.check() }
                     case .inactive:
                         // App Switcher / Control Center — persist early so a swipe-away
                         // still has a recent scrub position if `.background` is skipped.

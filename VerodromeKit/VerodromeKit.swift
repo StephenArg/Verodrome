@@ -1,6 +1,7 @@
 import Foundation
 import SwiftData
 import Combine
+import UIKit
 
 @MainActor
 public final class VerodromeKit: ObservableObject {
@@ -31,6 +32,8 @@ public final class VerodromeKit: ObservableObject {
     public private(set) var libraryMutationOutbox: LibraryMutationOutbox?
     public private(set) var libraryMutationSyncer: LibraryMutationSyncer?
     public private(set) var scrobbleSyncer: ScrobbleSyncer?
+    public let remoteQueue = RemoteQueueSync()
+    private var remoteQueueCancellables = Set<AnyCancellable>()
     public private(set) var audioSessionHandler = AudioSessionHandler()
     public private(set) var nowPlayingHandler = NowPlayingInfoCenterHandler()
     public private(set) var remoteCommandHandler = RemoteCommandCenterHandler()
@@ -123,6 +126,8 @@ public final class VerodromeKit: ObservableObject {
         self.player = facade
         facade.attachNowPlaying(nowPlayingHandler)
         facade.attachArtworkResolver(artworkResolver)
+
+        attachRemoteQueue(player: facade, queue: queue)
 
         // Bring the last session's queue back before anything else reads the player, so
         // the mini player and queue screen are populated on the first frame. The track
@@ -227,6 +232,54 @@ public final class VerodromeKit: ObservableObject {
         }
     }
 
+    private func attachRemoteQueue(player: PlayerFacadeImpl, queue: PlayQueueHandler) {
+        remoteQueue.attach(RemoteQueueSync.Environment(
+            isEnabled: { [weak self] in self?.settings.queueSyncEnabled ?? false },
+            accountKey: { [weak self] in self?.accountStore.activeAccountKey()?.storageKey },
+            localQueue: { [weak player, weak queue] in
+                guard let player, let queue else { return nil }
+                return RemoteQueueSync.LocalQueue(
+                    items: queue.activeQueue,
+                    currentIndex: queue.currentIndex,
+                    position: player.currentTime,
+                    isPlaying: player.isPlaying,
+                    contextGeneration: queue.contextGeneration
+                )
+            },
+            provider: { [weak self] in
+                guard let self, !self.settings.offlineModeEnabled else { throw LibrarySyncerError.offline }
+                guard let syncer = try await self.ensureActiveLibrarySyncer() else { throw BackendError.notAuthenticated }
+                return syncer as? any PlayQueueSyncing
+            },
+            play: { [weak player] items, index, position in
+                await player?.play(items: items, startAt: index, position: position)
+            },
+            beginBackgroundWork: {
+                var id = UIBackgroundTaskIdentifier.invalid
+                let end = {
+                    guard id != .invalid else { return }
+                    UIApplication.shared.endBackgroundTask(id)
+                    id = .invalid
+                }
+                id = UIApplication.shared.beginBackgroundTask(withName: "SaveQueue", expirationHandler: end)
+                return end
+            }
+        ))
+        player.$isPlaying.dropFirst().removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] in self?.remoteQueue.playbackChanged(isPlaying: $0) }
+            .store(in: &remoteQueueCancellables)
+        player.$currentItem.map(\.?.entryId).removeDuplicates().dropFirst().map { _ in () }
+            .merge(with: NotificationCenter.default.publisher(for: .verodromeQueueChanged).map { _ in () })
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] in self?.remoteQueue.queueChanged() }
+            .store(in: &remoteQueueCancellables)
+        settings.$queueSyncEnabled.dropFirst().removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] in self?.remoteQueue.settingChanged(isEnabled: $0) }
+            .store(in: &remoteQueueCancellables)
+    }
+
     /// Parks the restored queue's track, so the app comes back where it left off without
     /// playing on its own. Nothing is loaded into the engine; play resolves a fresh stream
     /// URL, since those are minted per session and can't be restored from the stored queue.
@@ -270,6 +323,7 @@ public final class VerodromeKit: ObservableObject {
     public func persistForBackground() async {
         player?.persistPlaybackPosition()
         await queueHandler?.flushPendingWrites()
+        await remoteQueue.saveNow()
     }
 
     /// Best-effort teardown when the process is about to die. Stops audio and releases
@@ -297,6 +351,7 @@ public final class VerodromeKit: ObservableObject {
             passwordToken: credentials.password
         )
         try accountStore.saveCredentials(storedCreds, for: info)
+        remoteQueue.accountWillChange()
         accountStore.setActiveAccount(info)
         credentialRecheck.cancel()
         dropActiveSyncer()
@@ -318,6 +373,7 @@ public final class VerodromeKit: ObservableObject {
         NotificationCenter.default.post(name: .backendAuthenticated, object: nil)
         _ = try? await ensureActiveLibrarySyncer()
         librarySync.runBackground()
+        Task { await remoteQueue.check() }
     }
 
     /// Whether a background sync will crawl every song, not just the catalog and home lists.
@@ -445,6 +501,7 @@ public final class VerodromeKit: ObservableObject {
 
     public func logout() {
         credentialRecheck.cancel()
+        remoteQueue.accountWillChange()
         backendProxy.logout()
         dropActiveSyncer()
         ShareActions.shared.reset()
@@ -564,6 +621,7 @@ public final class VerodromeKit: ObservableObject {
         guard let stored = accountStore.allAccounts().first(where: { $0.info.key == info.key }) else {
             throw BackendError.notAuthenticated
         }
+        remoteQueue.accountWillChange()
         accountStore.setActiveAccount(info)
         observableSettings.reload(accountKey: info.key)
         // The playing queue points at the previous library. Empty it, leaving that
@@ -604,6 +662,7 @@ public final class VerodromeKit: ObservableObject {
         NotificationCenter.default.post(name: .accountChanged, object: info)
         // Refresh catalog + resume backfill for the newly active account.
         librarySync.runBackground()
+        Task { await remoteQueue.check() }
     }
 
     /// Forgets the syncer of the outgoing session. Its ingester is tied to one account and
@@ -617,7 +676,10 @@ public final class VerodromeKit: ObservableObject {
     /// Removes a stored account. If it was active, falls back to another account or login.
     public func removeAccount(_ info: AccountInfo) async {
         let wasActive = accountStore.activeAccountKey() == info.key
-        if wasActive { credentialRecheck.cancel() }
+        if wasActive {
+            credentialRecheck.cancel()
+            remoteQueue.accountWillChange()
+        }
         accountStore.removeAccount(info)
         if wasActive {
             dropActiveSyncer()

@@ -25,6 +25,9 @@ struct RootBottomBar: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            QueueResumeSlot()
+                .padding(.horizontal, 8)
+
             if nowPlaying.currentItem != nil {
                 MiniPlayerBar()
                     .padding(.horizontal, 8)

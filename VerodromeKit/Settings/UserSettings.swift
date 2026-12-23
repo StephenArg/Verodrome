@@ -21,6 +21,8 @@ public struct UserSettings: Codable, Equatable, Sendable {
     public var gaplessPlaybackEnabled: Bool
     /// When the queue runs low, append similar-song radio so listening can continue.
     public var radioContinuationEnabled: Bool
+    /// Keep the queue on the server, and offer to pick up one another device left there.
+    public var queueSyncEnabled: Bool
     public var showLyricsWhenAvailable: Bool
     /// When the music server has no lyrics, fall back to a lookup on LRCLIB.
     public var lrcLibLyricsEnabled: Bool
@@ -68,6 +70,7 @@ public struct UserSettings: Codable, Equatable, Sendable {
         crossfadeDurationSeconds: Double = 3,
         gaplessPlaybackEnabled: Bool = true,
         radioContinuationEnabled: Bool = true,
+        queueSyncEnabled: Bool = true,
         showLyricsWhenAvailable: Bool = true,
         lrcLibLyricsEnabled: Bool = true,
         showLyricsInPlayer: Bool = false,
@@ -104,6 +107,7 @@ public struct UserSettings: Codable, Equatable, Sendable {
         self.crossfadeDurationSeconds = crossfadeDurationSeconds
         self.gaplessPlaybackEnabled = gaplessPlaybackEnabled
         self.radioContinuationEnabled = radioContinuationEnabled
+        self.queueSyncEnabled = queueSyncEnabled
         self.showLyricsWhenAvailable = showLyricsWhenAvailable
         self.lrcLibLyricsEnabled = lrcLibLyricsEnabled
         self.showLyricsInPlayer = showLyricsInPlayer
@@ -170,6 +174,7 @@ public struct UserSettings: Codable, Equatable, Sendable {
         case crossfadeDurationSeconds
         case gaplessPlaybackEnabled
         case radioContinuationEnabled
+        case queueSyncEnabled
         case showLyricsWhenAvailable
         case lrcLibLyricsEnabled
         case showLyricsInPlayer
@@ -224,6 +229,7 @@ public struct UserSettings: Codable, Equatable, Sendable {
         crossfadeDurationSeconds = try c.decodeIfPresent(Double.self, forKey: .crossfadeDurationSeconds) ?? 3
         gaplessPlaybackEnabled = try c.decodeIfPresent(Bool.self, forKey: .gaplessPlaybackEnabled) ?? true
         radioContinuationEnabled = try c.decodeIfPresent(Bool.self, forKey: .radioContinuationEnabled) ?? true
+        queueSyncEnabled = try c.decodeIfPresent(Bool.self, forKey: .queueSyncEnabled) ?? true
         showLyricsWhenAvailable = try c.decodeIfPresent(Bool.self, forKey: .showLyricsWhenAvailable) ?? true
         lrcLibLyricsEnabled = try c.decodeIfPresent(Bool.self, forKey: .lrcLibLyricsEnabled) ?? true
         showLyricsInPlayer = try c.decodeIfPresent(Bool.self, forKey: .showLyricsInPlayer) ?? false
@@ -267,6 +273,7 @@ public struct UserSettings: Codable, Equatable, Sendable {
         try c.encode(crossfadeDurationSeconds, forKey: .crossfadeDurationSeconds)
         try c.encode(gaplessPlaybackEnabled, forKey: .gaplessPlaybackEnabled)
         try c.encode(radioContinuationEnabled, forKey: .radioContinuationEnabled)
+        try c.encode(queueSyncEnabled, forKey: .queueSyncEnabled)
         try c.encode(showLyricsWhenAvailable, forKey: .showLyricsWhenAvailable)
         try c.encode(lrcLibLyricsEnabled, forKey: .lrcLibLyricsEnabled)
         try c.encode(showLyricsInPlayer, forKey: .showLyricsInPlayer)

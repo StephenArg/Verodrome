@@ -48,6 +48,35 @@ enum SubsonicParsers {
         return root.firstChild(named: "tokenInfo")?.attributes["username"]?.nilIfEmpty
     }
 
+    static func parseExtensions(data: Data) throws -> Set<String> {
+        try checkForError(data: data)
+        let root = try GenericXmlParser().parse(data: data)
+        return Set(root.children(named: "openSubsonicExtensions").compactMap { $0.attributes["name"] })
+    }
+
+    /// `getPlayQueueByIndex` and the classic `getPlayQueue`, which differ in the element's
+    /// name and in pointing at the playing song by position or by id.
+    static func parsePlayQueue(data: Data) throws -> RemotePlayQueue? {
+        try checkForError(data: data)
+        let root = try GenericXmlParser().parse(data: data)
+        guard let queue = root.firstChild(named: "playQueueByIndex") ?? root.firstChild(named: "playQueue") else {
+            return nil
+        }
+        let songs = queue.children(named: "entry").map { song($0) }
+        guard !songs.isEmpty else { return nil }
+        let index = intValue(queue.attributes["currentIndex"])
+            ?? queue.attributes["current"].flatMap { id in songs.firstIndex { $0.id == id } }
+            ?? 0
+        guard songs.indices.contains(index) else { return nil }
+        return RemotePlayQueue(
+            songs: songs,
+            currentIndex: index,
+            positionMs: max(0, intValue(queue.attributes["position"]) ?? 0),
+            changed: dateValue(queue.attributes["changed"]),
+            changedBy: firstNonEmpty(queue.attributes["changedBy"])
+        )
+    }
+
     static func parseGenres(data: Data) throws -> [IngestGenre] {
         try checkForError(data: data)
         let root = try GenericXmlParser().parse(data: data)
