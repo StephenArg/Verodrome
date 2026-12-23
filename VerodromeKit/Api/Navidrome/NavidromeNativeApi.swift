@@ -288,6 +288,12 @@ private struct NativeSong: Decodable {
     let albumArtistId: String?
     /// 0.55+: credited artists by role. Older servers omit it.
     let participants: [String: [NativeParticipant]]?
+    let sampleRate: Int?
+    let bitDepth: Int?
+    let rgTrackGain: Double?
+    let rgTrackPeak: Double?
+    let rgAlbumGain: Double?
+    let rgAlbumPeak: Double?
 
     /// Participants as the ingester takes them. The flat artist and album artist fields
     /// fill in their roles when the map lacks them, so a pre-0.55 server still says
@@ -333,7 +339,15 @@ private struct NativeSong: Decodable {
             rating: rating,
             participants: ingestParticipants,
             albumArtistId: albumArtistId,
-            albumArtistName: albumArtist
+            albumArtistName: albumArtist,
+            replayGain: ReplayGainTags(
+                trackGain: rgTrackGain,
+                trackPeak: rgTrackPeak,
+                albumGain: rgAlbumGain,
+                albumPeak: rgAlbumPeak
+            ),
+            sampleRate: sampleRate,
+            bitDepth: bitDepth
         )
     }
 }

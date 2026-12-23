@@ -5,7 +5,9 @@ import SwiftData
 
 @Model
 public final class Account {
-    @Attribute(.unique) public var serverHash: String
+    /// Not unique: people sharing a server each have an account on it. While it was, adding
+    /// the second one overwrote the first.
+    public var serverHash: String
     @Attribute(.unique) public var compoundKey: String
     public var serverUrl: String
     public var userHash: String
@@ -333,6 +335,13 @@ public final class Song {
     /// Lets an artist known only as, say, a composer find their songs, since `artist`
     /// holds just the primary one. Empty when the server doesn't report participants.
     public var creditsRaw: String = ""
+    /// From the file's ReplayGain tags; nil when it has none. See `IngestSong`.
+    public var replayGainDb: Double? = nil
+    public var replayGainPeak: Double? = nil
+    /// In Hz.
+    public var sampleRate: Int? = nil
+    /// Nil for lossy files.
+    public var bitDepth: Int? = nil
 
     public var account: Account?
     public var artist: Artist?

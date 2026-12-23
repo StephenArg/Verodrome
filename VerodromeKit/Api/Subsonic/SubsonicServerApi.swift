@@ -6,6 +6,8 @@ public enum SubsonicAuthMode: Sendable {
     case token
     /// Legacy `p` password parameter (plain or hex-encoded per server config).
     case legacy
+    /// OpenSubsonic `apiKeyAuthentication`: the stored secret is a key, sent as `apiKey`.
+    case apiKey
 }
 
 /// Low-level Subsonic REST XML client (`/rest/*.view`).
@@ -66,7 +68,7 @@ public final class SubsonicServerApi: @unchecked Sendable {
         switch authMode {
         case .token:
             tokenSalt = CryptoHelpers.randomSalt(length: 8)
-        case .legacy:
+        case .legacy, .apiKey:
             tokenSalt = nil
         }
 
@@ -86,6 +88,12 @@ public final class SubsonicServerApi: @unchecked Sendable {
 
     public func ping() async throws {
         _ = try await request(method: "ping")
+    }
+
+    /// The username behind the API key in use. A key alone identifies the user, but the
+    /// account is stored under their name.
+    public func getTokenUsername() async throws -> String? {
+        try SubsonicParsers.parseTokenUsername(data: try await request(method: "tokenInfo"))
     }
 
     // MARK: - Library reads
@@ -413,7 +421,7 @@ public final class SubsonicServerApi: @unchecked Sendable {
         return data
     }
 
-    /// Password goes out on every REST call, so a `40` / HTTP 401 means this session's
+    /// Password goes out on every REST call, so a `40` / `44` / HTTP 401 means this session's
     /// stored secret is dead. Clearing `isAuthenticated` stops `ensureActiveLibrarySyncer`
     /// from treating the next call as still signed in.
     private func noteCredentialFailureIfNeeded(_ error: Error) {
@@ -428,7 +436,6 @@ public final class SubsonicServerApi: @unchecked Sendable {
         repeating: [String: [String]] = [:]
     ) throws -> URL {
         var params = parameters
-        params["u"] = username
         params["v"] = Self.apiVersion
         params["c"] = clientName
         params["f"] = "xml"
@@ -437,10 +444,15 @@ public final class SubsonicServerApi: @unchecked Sendable {
         case .token:
             let salt = tokenSalt ?? CryptoHelpers.randomSalt(length: 8)
             tokenSalt = salt
+            params["u"] = username
             params["s"] = salt
             params["t"] = CryptoHelpers.md5Hex(password + salt)
         case .legacy:
+            params["u"] = username
             params["p"] = password
+        case .apiKey:
+            // Must go out alone: a `u` next to a key is error 43, conflicting credentials.
+            params["apiKey"] = password
         }
 
         var components = URLComponents(url: restURL(method: method), resolvingAgainstBaseURL: false)

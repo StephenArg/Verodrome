@@ -547,15 +547,24 @@ struct PopupPlayerView: View {
         return downloadStatus
     }
 
-    /// Compact file-type + bitrate label shown opposite the rating stars.
+    /// Compact quality label shown opposite the rating stars: "FLAC 96/24" for lossless
+    /// files whose resolution is known, file type and bitrate for the rest.
     /// When lossless→MP3 transcoding is active, show the target stream quality instead
     /// of the library file's original format/bitrate.
     private func songInfoText(for song: Song) -> String? {
         if let quality = activeTranscodeQuality(for: song), let kbps = quality.maxBitRate {
             return "MP3 · \(kbps) kbps"
         }
+        let format = fileTypeLabel(for: song.contentType)
+        if let format, let resolution = AudioResolution.label(
+            contentType: song.contentType,
+            sampleRate: song.sampleRate,
+            bitDepth: song.bitDepth
+        ) {
+            return "\(format) \(resolution)"
+        }
         var parts: [String] = []
-        if let format = fileTypeLabel(for: song.contentType) {
+        if let format {
             parts.append(format)
         }
         if let bitrate = song.bitrate, bitrate > 0 {

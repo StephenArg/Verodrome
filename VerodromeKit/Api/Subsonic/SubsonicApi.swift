@@ -5,6 +5,15 @@ public final class SubsonicApi: BackendApi, @unchecked Sendable {
     public enum Mode: Sendable {
         case token
         case legacy
+        case apiKey
+
+        var serverAuth: SubsonicAuthMode {
+            switch self {
+            case .token: .token
+            case .legacy: .legacy
+            case .apiKey: .apiKey
+            }
+        }
     }
 
     private let server: SubsonicServerApi
@@ -33,7 +42,8 @@ public final class SubsonicApi: BackendApi, @unchecked Sendable {
 
     public var apiType: BackendApiType {
         switch mode {
-        case .token: return .subsonic
+        // Same dialect; only the sign-in differs, and the secret itself says which.
+        case .token, .apiKey: return .subsonic
         case .legacy: return .subsonicLegacy
         }
     }
@@ -43,10 +53,15 @@ public final class SubsonicApi: BackendApi, @unchecked Sendable {
     public init(mode: Mode = .token, clientName: String = "Verodrome", session: Session = .default) {
         self.mode = mode
         server = SubsonicServerApi(
-            authMode: mode == .token ? .token : .legacy,
+            authMode: mode.serverAuth,
             clientName: clientName,
             session: session
         )
+    }
+
+    /// See `SubsonicServerApi.init(baseURL:configuration:)`.
+    convenience init(mode: Mode, configuration: URLSessionConfiguration) {
+        self.init(mode: mode, session: Session(configuration: configuration))
     }
 
     public func authenticate(credentials: LoginCredentials) async throws {
@@ -55,7 +70,10 @@ public final class SubsonicApi: BackendApi, @unchecked Sendable {
 
     public func login(credentials: LoginCredentials) async throws -> ServerInfo {
         server.configure(credentials: credentials)
-        let info = try await server.authenticate()
+        var info = try await server.authenticate()
+        if mode == .apiKey {
+            info.username = try await server.getTokenUsername()
+        }
         self.credentials = credentials
         serverType = info.name
         retainedNative = nil
@@ -85,7 +103,10 @@ public final class SubsonicApi: BackendApi, @unchecked Sendable {
 
     /// Only built for Navidrome, and only ever used for the track backfill.
     private func makeNativeApi() -> NavidromeNativeApi? {
-        guard isNavidrome, let credentials else { return nil }
+        // The native API signs in with the account password only. It answers 401 to an API
+        // key, which would read as "the credentials stopped working". Checked on the secret
+        // and not the mode, because legacy sign-in takes a key in the password's place too.
+        guard isNavidrome, let credentials, !credentials.usesApiKey else { return nil }
         return NavidromeNativeApi(
             baseURL: credentials.normalizedBaseURL,
             username: credentials.username,

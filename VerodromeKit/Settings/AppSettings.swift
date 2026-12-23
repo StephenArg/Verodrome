@@ -27,7 +27,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
     /// - 1: the original full-track backfill.
     /// - 2: adds server-side play counts and ratings.
     /// - 3: adds Navidrome participants (artist roles and song credits).
-    public static let currentTracksBackfillVersion = 3
+    /// - 4: adds ReplayGain, sample rate and bit depth.
+    public static let currentTracksBackfillVersion = 4
 
     enum CodingKeys: String, CodingKey {
         case isLibrarySynced, librarySyncVersion, tracksBackfillVersion

@@ -211,12 +211,22 @@ public struct ServerInfo: Sendable, Equatable {
     public let version: String
     public let apiVersion: String?
     public let isSupported: Bool
+    /// The signed-in user as the server names them. Only set for API key sign-ins, where
+    /// the key says who it belongs to.
+    public var username: String?
 
-    public init(name: String, version: String, apiVersion: String? = nil, isSupported: Bool = true) {
+    public init(
+        name: String,
+        version: String,
+        apiVersion: String? = nil,
+        isSupported: Bool = true,
+        username: String? = nil
+    ) {
         self.name = name
         self.version = version
         self.apiVersion = apiVersion
         self.isSupported = isSupported
+        self.username = username
     }
 
     /// Title-cased product label for UI (e.g. ping `type="navidrome"` → "Navidrome").

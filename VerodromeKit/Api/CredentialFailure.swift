@@ -4,6 +4,7 @@ import Foundation
 ///
 /// Subsonic and Navidrome send the password (or a hash of it) on every REST call, so
 /// code `40` / HTTP `401` means the account itself is wrong — not a missing permission.
+/// `44` is the same answer for an API key that was revoked or never existed.
 /// Ampache's equivalent is handshake code `4703`. Codes that look similar but are not
 /// this, and must not sign the user out:
 ///
@@ -14,13 +15,15 @@ import Foundation
 ///   operation (sharing off, admin-only method, someone else's playlist).
 /// - Ampache `4701`: the *session* expired. The password may still be fine.
 enum CredentialFailure {
+    static let invalidApiKeyCode = 44
+
     private static let suppress = Counter()
 
-    /// Subsonic `40`, Ampache invalid handshake `4703`, or HTTP 401 on a call that
+    /// Subsonic `40` / `44`, Ampache invalid handshake `4703`, or HTTP 401 on a call that
     /// authenticates with the password itself (Subsonic REST, Navidrome `/auth/login`).
     static func matches(_ error: Error) -> Bool {
         if let xml = error as? XmlParseError, case .serverError(let code, _) = xml {
-            return code == 40 || code == 4703
+            return code == 40 || code == invalidApiKeyCode || code == 4703
         }
         if let api = error as? BackendApiError, case .http(let status, _) = api {
             return status == 401

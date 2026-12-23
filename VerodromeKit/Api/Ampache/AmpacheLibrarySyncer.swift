@@ -23,8 +23,13 @@ public final class AmpacheLibrarySyncer: LibrarySyncer, @unchecked Sendable {
 
     public func syncCatalog(progress: @escaping LibrarySyncProgressHandler) async throws {
         try CommonLibrarySyncer.requireNetwork(isConnected: isConnected())
-        try await ingestor.beginSync()
+        try await CommonLibrarySyncer.withSync(on: ingestor) {
+            try await self.pullCatalog(progress: progress)
+        }
+        CommonLibrarySyncer.report(progress, "Catalog sync complete.", fraction: LibrarySyncPhase.catalog.overall(1))
+    }
 
+    private func pullCatalog(progress: @escaping LibrarySyncProgressHandler) async throws {
         CommonLibrarySyncer.report(progress, "Fetching genres…", stage: .genres)
         let genres = try await CommonLibrarySyncer.fetchAllPages { offset, limit in
             let data = try await self.server.getGenres(limit: limit, offset: offset)
@@ -74,9 +79,6 @@ public final class AmpacheLibrarySyncer: LibrarySyncer, @unchecked Sendable {
         } catch {
             CommonLibrarySyncer.report(progress, "Radios not supported by server (skipped).")
         }
-
-        try await ingestor.finishSync()
-        CommonLibrarySyncer.report(progress, "Catalog sync complete.", fraction: LibrarySyncPhase.catalog.overall(1))
     }
 
     /// Pages the song list by hand rather than through `fetchAllPages`, so it can read

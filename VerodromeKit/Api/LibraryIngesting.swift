@@ -117,6 +117,15 @@ public struct IngestSong: Sendable, Hashable, Codable {
     /// differs from the track's. Nil when the response doesn't say.
     public let albumArtistId: String?
     public let albumArtistName: String?
+    /// ReplayGain in dB from the file's tags: the track's, or the album's when the track
+    /// has none. Nil when the response has neither.
+    public let replayGainDb: Double?
+    /// Loudest sample behind `replayGainDb`, where 1 is full scale.
+    public let replayGainPeak: Double?
+    /// In Hz, for example 96000.
+    public let sampleRate: Int?
+    /// Nil for lossy files, which have none; servers report those as 0.
+    public let bitDepth: Int?
 
     public init(
         id: String,
@@ -136,7 +145,10 @@ public struct IngestSong: Sendable, Hashable, Codable {
         isFavorite: Bool? = nil,
         participants: [String: [IngestParticipant]]? = nil,
         albumArtistId: String? = nil,
-        albumArtistName: String? = nil
+        albumArtistName: String? = nil,
+        replayGain: ReplayGainTags? = nil,
+        sampleRate: Int? = nil,
+        bitDepth: Int? = nil
     ) {
         self.id = id
         self.title = title
@@ -156,6 +168,10 @@ public struct IngestSong: Sendable, Hashable, Codable {
         self.participants = participants
         self.albumArtistId = albumArtistId
         self.albumArtistName = albumArtistName
+        self.replayGainDb = replayGain?.preferred?.gain
+        self.replayGainPeak = replayGain?.preferred?.peak
+        self.sampleRate = sampleRate.flatMap { $0 > 0 ? $0 : nil }
+        self.bitDepth = bitDepth.flatMap { $0 > 0 ? $0 : nil }
     }
 
     /// Every credited artist id, primary artist included, as stored in `Song.creditsRaw`.
@@ -327,7 +343,13 @@ public struct IngestRadio: Sendable, Hashable {
 /// Decouples library sync from persistence (SwiftData, Core Data, etc.).
 public protocol LibraryIngesting: AnyObject, Sendable {
     func beginSync() async throws
+    /// Prunes whatever the sync didn't see and saves. Throws without pruning when the
+    /// server listed no artists and no albums but this device has some.
     func finishSync() async throws
+    /// Ends a sync that failed partway: keeps what already arrived and prunes nothing.
+    /// Without it the batch `beginSync` opened stays open, and later writes on the same
+    /// ingester are never saved. Does nothing when no sync is open.
+    func cancelSync() async throws
 
     func ingest(genres: [IngestGenre]) async throws
     func ingest(artists: [IngestArtist]) async throws

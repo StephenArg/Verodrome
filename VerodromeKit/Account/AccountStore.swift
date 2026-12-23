@@ -100,13 +100,16 @@ public final class AccountStore: ObservableObject {
         lastError = nil
         let trimmedURL = serverURL.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedUser = username.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedURL.isEmpty, !trimmedUser.isEmpty else {
+        // Pasting a key easily picks up a trailing space or newline, which no key contains.
+        let trimmedSecret = password.trimmingCharacters(in: .whitespacesAndNewlines)
+        let secret = LoginCredentials.isApiKey(trimmedSecret) ? trimmedSecret : password
+        guard !trimmedURL.isEmpty, !trimmedUser.isEmpty || LoginCredentials.isApiKey(secret) else {
             throw AccountError.missingFields
         }
         guard let login = LoginCredentials(
             serverURLString: trimmedURL,
             username: trimmedUser,
-            password: password,
+            password: secret,
             preferredApiType: detectedApiType?.backendApiType
         ) else {
             throw AccountError.invalidCredentials

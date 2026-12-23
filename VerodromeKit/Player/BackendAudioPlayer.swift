@@ -272,6 +272,11 @@ public final class BackendAudioPlayer: NSObject, ObservableObject {
         applyGlobalGain()
     }
 
+    public func setReplayGainEnabled(_ enabled: Bool) {
+        replayGainEnabled = enabled
+        applyGlobalGain()
+    }
+
     public func play(
         item: QueueItem,
         maxBitrate: Int?,

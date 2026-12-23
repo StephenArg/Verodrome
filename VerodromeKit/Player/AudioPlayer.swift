@@ -156,6 +156,7 @@ public final class AudioPlayer: ObservableObject {
             crossfadeSeconds: (user.crossfadeEnabled && !repeatOne) ? user.crossfadeDurationSeconds : 0
         )
         backend.setRepeatOne(repeatOne)
+        applyReplayGain(for: item)
         backend.isOfflineMode = user.isOfflineMode
         PlayTrace.mark("backend.configure done")
         let epoch = playbackEpoch
@@ -437,6 +438,9 @@ public final class AudioPlayer: ObservableObject {
         preloadInvalidationTask?.cancel()
         preloadedNextItemId = nil
         backend.adoptEngineAdvancedTrack(duration: item.isLiveStream ? 0 : item.duration)
+        // A crossfade has both tracks on one gain, so the level moves here, when the next
+        // track takes over.
+        applyReplayGain(for: item)
         applyLocalLyricsIfAvailable(for: item)
         let showLyrics = settings().showLyricsWhenAvailable && lyrics.isEmpty
         scheduleDeferredWork(for: item, showLyrics: showLyrics)
@@ -576,6 +580,23 @@ public final class AudioPlayer: ObservableObject {
 
     public func setEqualizerEnabled(_ enabled: Bool) {
         backend.setEqualizerEnabled(enabled)
+    }
+
+    public func setReplayGainEnabled(_ enabled: Bool) {
+        backend.setReplayGainEnabled(enabled)
+    }
+
+    /// Hands the engine this track's own gain, or none, so the last track's never carries
+    /// over. Read from the library at play time and not stored on the queue item, so queues
+    /// saved before a sync brought the tags still get them.
+    private func applyReplayGain(for item: QueueItem) {
+        var gain: Float = 0
+        if item.kind == .song, !item.isLiveStream,
+           let account = try? VerodromeKit.shared.activeAccount(),
+           let song = try? VerodromeKit.shared.repository()?.resolveSong(remoteId: item.playableId, account: account) {
+            gain = ReplayGainTags.playbackGain(gain: song.replayGainDb, peak: song.replayGainPeak)
+        }
+        backend.setReplayGain(db: gain)
     }
 
     public func setVisualizerEnabled(_ enabled: Bool) {

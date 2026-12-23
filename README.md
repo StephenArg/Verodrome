@@ -11,6 +11,7 @@ Verodrome is a native iPhone, iPad and CarPlay music player for your self-hosted
 ### Servers & accounts
 
 - Works with **Navidrome**, **Ampache** and **Subsonic-compatible** servers, including legacy Subsonic auth. The server type is detected when you sign in.
+- On Navidrome 0.65 and later you can sign in with an **API key** instead of your password.
 - **Multiple accounts**: add several servers and switch between them. Each account has its own accent color.
 - Signs you out automatically if your credentials are changed or stop working on the server.
 - Supports Navidrome's new library IDs (v0.64+), with an automatic migration that keeps your downloads.
@@ -23,7 +24,7 @@ Verodrome is a native iPhone, iPad and CarPlay music player for your self-hosted
 - **Layouts**: 3- or 2-column grids, with or without titles, or a list.
 - **Sorting**: A–Z, Z–A, symbols first, duration, highest rated, most played, recently added, oldest added, random, and smart playlists first. You can also show only downloaded items.
 - Filter any list as you type, and jump through long lists with an A–Z scrubber.
-- **Artist pages** show popular tracks from Last.fm (via the server). You can favorite and rate artists on Navidrome and Ampache; other Subsonic servers support favorites only.
+- **Artist pages** show popular tracks, from whichever source your server uses. You can favorite and rate artists on Navidrome and Ampache; other Subsonic servers support favorites only.
 - **Duplicate resolver** merges songs, albums and artists the server returned more than once.
 
 ### Home & search
@@ -120,7 +121,7 @@ Verodrome is a native iPhone, iPad and CarPlay music player for your self-hosted
 
 - iOS / iPadOS 17+
 - Xcode 16+
-- A Navidrome (verified with v0.65), Ampache or Subsonic-compatible server
+- A Navidrome (verified with v0.66), Ampache or Subsonic-compatible server
 
 ## Setup
 

@@ -41,6 +41,13 @@ enum SubsonicParsers {
         return ServerInfo(name: name, version: version, apiVersion: SubsonicServerApi.apiVersion)
     }
 
+    /// The user an API key belongs to, from OpenSubsonic `tokenInfo`.
+    static func parseTokenUsername(data: Data) throws -> String? {
+        try checkForError(data: data)
+        let root = try GenericXmlParser().parse(data: data)
+        return root.firstChild(named: "tokenInfo")?.attributes["username"]?.nilIfEmpty
+    }
+
     static func parseGenres(data: Data) throws -> [IngestGenre] {
         try checkForError(data: data)
         let root = try GenericXmlParser().parse(data: data)
@@ -438,7 +445,8 @@ enum SubsonicParsers {
                             lines.append(node.text)
                             continue
                         }
-                        lines.append(LyricsParser.timestamp(forMilliseconds: milliseconds + offset) + node.text)
+                        // Positive means the lyrics appear sooner, as with an LRC `[offset:]`.
+                        lines.append(LyricsParser.timestamp(forMilliseconds: milliseconds - offset) + node.text)
                     }
                 } else {
                     let text = block.text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -497,7 +505,17 @@ enum SubsonicParsers {
             format: node.attributes["suffix"] ?? node.attributes["contentType"],
             playCount: intValue(node.attributes["playCount"]),
             rating: rating(node.attributes["userRating"]),
-            isFavorite: isFavorite
+            isFavorite: isFavorite,
+            replayGain: node.firstChild(named: "replayGain").map { gain in
+                ReplayGainTags(
+                    trackGain: doubleValue(gain.attributes["trackGain"]),
+                    trackPeak: doubleValue(gain.attributes["trackPeak"]),
+                    albumGain: doubleValue(gain.attributes["albumGain"]),
+                    albumPeak: doubleValue(gain.attributes["albumPeak"])
+                )
+            },
+            sampleRate: intValue(node.attributes["samplingRate"]),
+            bitDepth: intValue(node.attributes["bitDepth"])
         )
     }
 
@@ -511,6 +529,10 @@ enum SubsonicParsers {
     private static func intValue(_ raw: String?) -> Int? {
         guard let raw, !raw.isEmpty else { return nil }
         return Int(raw)
+    }
+
+    private static func doubleValue(_ raw: String?) -> Double? {
+        raw.flatMap(Double.init)
     }
 
     private static func timeInterval(_ raw: String?) -> TimeInterval? {

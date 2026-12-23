@@ -63,6 +63,17 @@ public actor SwiftDataLibraryIngester: LibraryIngesting, ModelActor {
 
     public func finishSync() async throws {
         let (repository, account) = try makeSession()
+        // Navidrome 0.66 answers an empty library with success where it used to fail with
+        // error 70. A lost library assignment or a rebuilt database looks the same as
+        // "everything was deleted", and pruning on it would remove all that isn't
+        // downloaded, so leave what's here alone and say so.
+        if isFullSync, seenAlbumIds.isEmpty, seenArtistIds.isEmpty,
+           try repository.hasAlbums(account: account) {
+            try await cancelSync()
+            throw LibrarySyncerError.server(
+                "The server returned an empty library, so nothing was removed from this device. Check that your account still has access to its music library."
+            )
+        }
         if isFullSync {
             let context = repository.context
             let prunedAlbums = try LibraryPruner.pruneAlbums(
@@ -90,6 +101,15 @@ public actor SwiftDataLibraryIngester: LibraryIngesting, ModelActor {
         try backfillGenreArtwork(repository: repository, account: account)
         isFullSync = false
         try repository.endBatch()
+    }
+
+    public func cancelSync() async throws {
+        // `finishSync` cancels by itself on an empty library and then throws, which brings
+        // the syncer here a second time. Only the call that finds a sync open may close
+        // its batch, or it would close someone else's.
+        guard isFullSync else { return }
+        isFullSync = false
+        try makeSession().repository.endBatch()
     }
 
     public func ingest(genres: [IngestGenre]) async throws {
@@ -238,6 +258,12 @@ public actor SwiftDataLibraryIngester: LibraryIngesting, ModelActor {
             if let isFavorite = item.isFavorite { song.isFavorite = isFavorite }
             if let bitrate = item.bitrate { song.bitrate = bitrate }
             if let credits = item.creditsRaw { song.creditsRaw = credits }
+            if let gain = item.replayGainDb {
+                song.replayGainDb = gain
+                song.replayGainPeak = item.replayGainPeak
+            }
+            if let sampleRate = item.sampleRate { song.sampleRate = sampleRate }
+            if let bitDepth = item.bitDepth { song.bitDepth = bitDepth }
             song.contentType = item.format
             song.artistName = item.artistName
             song.albumTitle = item.albumName

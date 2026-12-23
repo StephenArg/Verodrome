@@ -67,7 +67,10 @@ struct PlaybackSettingsView: View {
 
             Section {
                 Toggle("Replay Gain", isOn: $settings.replayGainEnabled)
-                    .onChange(of: settings.replayGainEnabled) { _, _ in settings.save() }
+                    .onChange(of: settings.replayGainEnabled) { _, isOn in
+                        settings.save()
+                        VerodromeKit.shared.player?.setReplayGainEnabled(isOn)
+                    }
             } header: {
                 Text("Volume")
             } footer: {

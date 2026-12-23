@@ -59,6 +59,7 @@ public final class VerodromeKit: ObservableObject {
     private var overlayRetainCount = 0
     /// Overlapping REST calls can all come back `40` at once; one sign-out is enough.
     private var isLoggingOutForInvalidCredentials = false
+    private let credentialRecheck = CredentialRecheck()
     private var credentialsRejectedObserver: (any NSObjectProtocol)?
 
     public enum LaunchPhase: Equatable {
@@ -286,14 +287,19 @@ public final class VerodromeKit: ObservableObject {
     public func login(credentials: LoginCredentials) async throws {
         let infoServer = try await backendProxy.login(credentials: credentials)
         let apiType = ApiType(backendProxy.apiType)
-        let info = AccountInfo(serverURL: credentials.serverURL.absoluteString, username: credentials.username)
+        // An API key belongs to one user, whatever was typed next to it. Filing the account
+        // under that name keeps the library a password sign-in already built.
+        let username = infoServer.username ?? credentials.username
+        let info = AccountInfo(serverURL: credentials.serverURL.absoluteString, username: username)
         let storedCreds = AccountCredentials(
             serverURL: info.serverURL,
-            username: credentials.username,
+            username: username,
             passwordToken: credentials.password
         )
         try accountStore.saveCredentials(storedCreds, for: info)
         accountStore.setActiveAccount(info)
+        credentialRecheck.cancel()
+        dropActiveSyncer()
         await repointQueueStore(to: info.key, forgetCurrent: false)
         observableSettings.reload(accountKey: info.key)
         rememberServerType(infoServer)
@@ -438,9 +444,9 @@ public final class VerodromeKit: ObservableObject {
     }
 
     public func logout() {
+        credentialRecheck.cancel()
         backendProxy.logout()
-        activeLibrarySyncer = nil
-        activeLibraryIngester = nil
+        dropActiveSyncer()
         ShareActions.shared.reset()
         // The account is about to be removed, so its stored queue goes with it.
         clearActiveQueue()
@@ -468,16 +474,57 @@ public final class VerodromeKit: ObservableObject {
             queue: .main
         ) { _ in
             Task { @MainActor in
-                VerodromeKit.shared.logoutForInvalidCredentials()
+                VerodromeKit.shared.recheckRejectedCredentials()
             }
         }
     }
 
-    /// Drops the session when the server says the stored username/password are wrong.
+    /// Handles a server that says the stored credentials are wrong: tries them once more
+    /// after a pause and signs out only if they are refused again. See `CredentialRecheck`
+    /// for why the first refusal isn't enough.
+    ///
     /// Login probes (`BackendProxy.login`) are excluded so a typo on Add Account cannot
-    /// sign out the account that is already working.
-    func logoutForInvalidCredentials(matching error: Error? = nil) {
+    /// sign out the account that is already working. Errors that say nothing about the
+    /// credentials are ignored.
+    func recheckRejectedCredentials(
+        matching error: Error? = nil,
+        attempt: (@MainActor () async throws -> Void)? = nil
+    ) {
         if let error, !CredentialFailure.matches(error) { return }
+        guard let key = accountStore.activeAccountKey() else { return }
+        credentialRecheck.start(for: key) { [weak self] in
+            guard let self, self.accountStore.activeAccountKey() == key else { return }
+            if let attempt {
+                try await attempt()
+            } else {
+                try await self.verifyStoredCredentials()
+            }
+        } finish: { [weak self] outcome in
+            guard let self, self.accountStore.activeAccountKey() == key else { return }
+            switch outcome {
+            case .accepted:
+                Task { await EventLogger.shared.info("auth", "Server accepted the stored credentials on a second try; staying signed in.") }
+            case .inconclusive:
+                Task { await EventLogger.shared.warning("auth", "Could not re-check the stored credentials; staying signed in.") }
+            case .rejected:
+                self.logoutForInvalidCredentials()
+            }
+        }
+    }
+
+    /// Asks the server about the stored credentials. A session that still looks signed in is
+    /// only pinged: a rejection from the native API's own login leaves it that way, and
+    /// replacing a working session could lose it to a network blip.
+    private func verifyStoredCredentials() async throws {
+        if backendProxy.isAuthenticated {
+            try await CredentialFailure.ignoring { try await backendProxy.ping() }
+        } else {
+            _ = try await ensureActiveLibrarySyncer()
+        }
+    }
+
+    /// Drops the session of an account whose credentials the server has refused twice.
+    private func logoutForInvalidCredentials() {
         guard accountStore.activeAccountKey() != nil else { return }
         guard !isLoggingOutForInvalidCredentials else { return }
         isLoggingOutForInvalidCredentials = true
@@ -489,8 +536,11 @@ public final class VerodromeKit: ObservableObject {
                 username: credentials.username
             )
         }
+        let usedApiKey = accountStore.credentials.map { LoginCredentials.isApiKey($0.passwordToken) } ?? false
         accountStore.rememberError(
-            "The server rejected this account's username or password. Please sign in again."
+            usedApiKey
+                ? "The server rejected this account's API key. Please sign in again with a new key or your password."
+                : "The server rejected this account's username or password. Please sign in again."
         )
         Task { await EventLogger.shared.warning("auth", "Server rejected stored credentials; signing out.") }
         accountStore.logout()
@@ -498,6 +548,19 @@ public final class VerodromeKit: ObservableObject {
 
     /// Switches the active account, re-authenticates the backend, and updates library-synced state.
     public func switchToAccount(_ info: AccountInfo) async throws {
+        credentialRecheck.cancel()
+        do {
+            try await performSwitch(to: info)
+        } catch {
+            // The switch stopped at sign-in, so the retry has to run the rest of it too.
+            recheckRejectedCredentials(matching: error) { [weak self] in
+                try await self?.performSwitch(to: info)
+            }
+            throw error
+        }
+    }
+
+    private func performSwitch(to info: AccountInfo) async throws {
         guard let stored = accountStore.allAccounts().first(where: { $0.info.key == info.key }) else {
             throw BackendError.notAuthenticated
         }
@@ -507,6 +570,7 @@ public final class VerodromeKit: ObservableObject {
         // account's stored queue for when the user comes back to it.
         clearActiveQueue()
         await repointQueueStore(to: info.key, forgetCurrent: false)
+        dropActiveSyncer()
 
         guard let login = LoginCredentials(
             serverURLString: stored.credentials.serverURL,
@@ -515,12 +579,7 @@ public final class VerodromeKit: ObservableObject {
         ) else {
             throw BackendError.invalidURL
         }
-        do {
-            rememberServerType(try await backendProxy.login(credentials: login))
-        } catch {
-            logoutForInvalidCredentials(matching: error)
-            throw error
-        }
+        rememberServerType(try await backendProxy.login(credentials: login))
         _ = try await ensureActiveLibrarySyncer()
         await queueHandler?.loadFromDisk()
         await restoreParkedTrack()
@@ -547,13 +606,21 @@ public final class VerodromeKit: ObservableObject {
         librarySync.runBackground()
     }
 
+    /// Forgets the syncer of the outgoing session. Its ingester is tied to one account and
+    /// its client to one sign-in mode, and `ensureActiveLibrarySyncer` hands back whatever
+    /// is set here for as long as the backend is signed in.
+    private func dropActiveSyncer() {
+        activeLibrarySyncer = nil
+        activeLibraryIngester = nil
+    }
+
     /// Removes a stored account. If it was active, falls back to another account or login.
     public func removeAccount(_ info: AccountInfo) async {
         let wasActive = accountStore.activeAccountKey() == info.key
+        if wasActive { credentialRecheck.cancel() }
         accountStore.removeAccount(info)
         if wasActive {
-            activeLibrarySyncer = nil
-            activeLibraryIngester = nil
+            dropActiveSyncer()
             backendProxy.logout()
             ShareActions.shared.reset()
             // The removed account keeps no queue; `switchToAccount` below points the
@@ -613,7 +680,7 @@ public final class VerodromeKit: ObservableObject {
                 rememberServerType(try await backendProxy.login(credentials: login))
                 didAuthenticate = true
             } catch {
-                logoutForInvalidCredentials(matching: error)
+                recheckRejectedCredentials(matching: error)
                 throw error
             }
         } else {

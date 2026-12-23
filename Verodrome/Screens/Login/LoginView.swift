@@ -34,11 +34,11 @@ struct LoginView: View {
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
 
-                    SecureField("Password", text: $password)
+                    SecureField("Password or API key", text: $password)
                 } header: {
                     Text("Connect to your library")
                 } footer: {
-                    Text("Verodrome works with Subsonic-compatible servers including Navidrome and Ampache.")
+                    Text("Verodrome works with Subsonic-compatible servers including Navidrome and Ampache. On Navidrome you can use an API key instead of your password, and leave the username empty.")
                 }
 
                 Section {
@@ -50,7 +50,7 @@ struct LoginView: View {
                             Spacer()
                         }
                     }
-                    .disabled(isConnecting || serverURL.isEmpty || username.isEmpty)
+                    .disabled(isConnecting || serverURL.isEmpty || (username.isEmpty && !hasApiKey))
                 }
             }
             .navigationTitle("Welcome")
@@ -74,6 +74,11 @@ struct LoginView: View {
                 }
             }
         }
+    }
+
+    /// A Navidrome API key says whose it is, so the username can stay empty.
+    private var hasApiKey: Bool {
+        LoginCredentials.isApiKey(password.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
     private func connect() {

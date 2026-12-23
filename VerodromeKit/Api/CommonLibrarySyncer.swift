@@ -26,6 +26,19 @@ public enum CommonLibrarySyncer {
         }
     }
 
+    /// Runs a catalog pull between `beginSync` and `finishSync`, and closes the sync when
+    /// any part of it throws so later writes on the same ingester still get saved.
+    public static func withSync(on ingestor: LibraryIngesting, pull: () async throws -> Void) async throws {
+        do {
+            try await ingestor.beginSync()
+            try await pull()
+            try await ingestor.finishSync()
+        } catch {
+            try? await ingestor.cancelSync()
+            throw error
+        }
+    }
+
     /// Paginates an async fetch closure until a page returns fewer than `limit` items.
     public static func fetchAllPages<T: Sendable>(
         pageSize: Int = defaultPageSize,

@@ -541,6 +541,10 @@ public final class PlayerFacadeImpl: ObservableObject, PlayerFacade {
         audioPlayer.setEqualizerEnabled(enabled)
     }
 
+    public func setReplayGainEnabled(_ enabled: Bool) {
+        audioPlayer.setReplayGainEnabled(enabled)
+    }
+
     /// Turns the live audio feed for sound animations on or off. See
     /// `BackendAudioPlayer.setVisualizerEnabled`.
     public func setVisualizerEnabled(_ enabled: Bool) {
