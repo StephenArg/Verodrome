@@ -23,6 +23,10 @@ public struct UserSettings: Codable, Equatable, Sendable {
     public var radioContinuationEnabled: Bool
     /// Keep the queue on the server, and offer to pick up one another device left there.
     public var queueSyncEnabled: Bool
+    /// Light up each word as it is sung, for lyrics that carry the timing.
+    public var wordByWordLyricsEnabled: Bool
+    /// Tell the server what is playing, whether it is paused, and how far in.
+    public var playbackReportEnabled: Bool
     public var showLyricsWhenAvailable: Bool
     /// When the music server has no lyrics, fall back to a lookup on LRCLIB.
     public var lrcLibLyricsEnabled: Bool
@@ -71,6 +75,8 @@ public struct UserSettings: Codable, Equatable, Sendable {
         gaplessPlaybackEnabled: Bool = true,
         radioContinuationEnabled: Bool = true,
         queueSyncEnabled: Bool = true,
+        wordByWordLyricsEnabled: Bool = true,
+        playbackReportEnabled: Bool = true,
         showLyricsWhenAvailable: Bool = true,
         lrcLibLyricsEnabled: Bool = true,
         showLyricsInPlayer: Bool = false,
@@ -108,6 +114,8 @@ public struct UserSettings: Codable, Equatable, Sendable {
         self.gaplessPlaybackEnabled = gaplessPlaybackEnabled
         self.radioContinuationEnabled = radioContinuationEnabled
         self.queueSyncEnabled = queueSyncEnabled
+        self.wordByWordLyricsEnabled = wordByWordLyricsEnabled
+        self.playbackReportEnabled = playbackReportEnabled
         self.showLyricsWhenAvailable = showLyricsWhenAvailable
         self.lrcLibLyricsEnabled = lrcLibLyricsEnabled
         self.showLyricsInPlayer = showLyricsInPlayer
@@ -175,6 +183,8 @@ public struct UserSettings: Codable, Equatable, Sendable {
         case gaplessPlaybackEnabled
         case radioContinuationEnabled
         case queueSyncEnabled
+        case wordByWordLyricsEnabled
+        case playbackReportEnabled
         case showLyricsWhenAvailable
         case lrcLibLyricsEnabled
         case showLyricsInPlayer
@@ -230,6 +240,8 @@ public struct UserSettings: Codable, Equatable, Sendable {
         gaplessPlaybackEnabled = try c.decodeIfPresent(Bool.self, forKey: .gaplessPlaybackEnabled) ?? true
         radioContinuationEnabled = try c.decodeIfPresent(Bool.self, forKey: .radioContinuationEnabled) ?? true
         queueSyncEnabled = try c.decodeIfPresent(Bool.self, forKey: .queueSyncEnabled) ?? true
+        wordByWordLyricsEnabled = try c.decodeIfPresent(Bool.self, forKey: .wordByWordLyricsEnabled) ?? true
+        playbackReportEnabled = try c.decodeIfPresent(Bool.self, forKey: .playbackReportEnabled) ?? true
         showLyricsWhenAvailable = try c.decodeIfPresent(Bool.self, forKey: .showLyricsWhenAvailable) ?? true
         lrcLibLyricsEnabled = try c.decodeIfPresent(Bool.self, forKey: .lrcLibLyricsEnabled) ?? true
         showLyricsInPlayer = try c.decodeIfPresent(Bool.self, forKey: .showLyricsInPlayer) ?? false
@@ -274,6 +286,8 @@ public struct UserSettings: Codable, Equatable, Sendable {
         try c.encode(gaplessPlaybackEnabled, forKey: .gaplessPlaybackEnabled)
         try c.encode(radioContinuationEnabled, forKey: .radioContinuationEnabled)
         try c.encode(queueSyncEnabled, forKey: .queueSyncEnabled)
+        try c.encode(wordByWordLyricsEnabled, forKey: .wordByWordLyricsEnabled)
+        try c.encode(playbackReportEnabled, forKey: .playbackReportEnabled)
         try c.encode(showLyricsWhenAvailable, forKey: .showLyricsWhenAvailable)
         try c.encode(lrcLibLyricsEnabled, forKey: .lrcLibLyricsEnabled)
         try c.encode(showLyricsInPlayer, forKey: .showLyricsInPlayer)

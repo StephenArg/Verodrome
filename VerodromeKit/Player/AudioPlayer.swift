@@ -194,7 +194,7 @@ public final class AudioPlayer: ObservableObject {
     }
 
     /// Post-play work shared by `playCurrent()` and `handleEngineAdvance()`: cache
-    /// re-evaluation, gapless preload of the *following* track, scrobble, and lyrics.
+    /// re-evaluation, gapless preload of the *following* track, and lyrics.
     /// Runs after a short delay so the new stream can claim bandwidth first.
     private func scheduleDeferredWork(
         for item: QueueItem,
@@ -215,13 +215,13 @@ public final class AudioPlayer: ObservableObject {
             // Resolve against the *upcoming* track; the current item's format may differ.
             await self.preloadUpcoming()
             PlayTrace.mark("preloadUpcoming done")
-            await self.reportNowPlaying(for: item)
-            PlayTrace.mark("reportNowPlaying done")
             await self.refreshSongUserState(for: item)
             PlayTrace.mark("refreshSongUserState done")
             if showLyrics {
                 await self.fetchLyrics(for: item, allowNetwork: true)
                 PlayTrace.mark("fetchLyrics done", details: "len=\(self.lyrics.count)")
+            } else if user.showLyricsWhenAvailable, user.wordByWordLyricsEnabled {
+                await self.recheckStoredLyrics(for: item)
             }
         }
     }
@@ -668,12 +668,6 @@ public final class AudioPlayer: ObservableObject {
         }
     }
 
-    private func reportNowPlaying(for item: QueueItem) async {
-        guard !item.isLiveStream, item.kind == .song else { return }
-        guard let syncer = VerodromeKit.shared.activeLibrarySyncer else { return }
-        try? await syncer.reportNowPlaying(playableId: item.playableId, position: 0)
-    }
-
     /// Fetches lyrics for the current track on demand, so the player's lyrics panel
     /// works even when the automatic lookup is disabled or hasn't run yet.
     public func requestLyrics() {
@@ -741,6 +735,21 @@ public final class AudioPlayer: ObservableObject {
             applyLyricsExplicitIfNeeded(for: item, lyrics: text)
         }
         lyricsLoaded = true
+    }
+
+    /// Lyrics saved before word timings were asked for, or before the server had any, would
+    /// otherwise stay as they are for good.
+    private func recheckStoredLyrics(for item: QueueItem) async {
+        guard !item.isLiveStream, !isEffectivelyOffline,
+              let cache = VerodromeKit.shared.lyricsCache,
+              let provider = VerodromeKit.shared.activeLibrarySyncer as? (any LyricsProviding)
+        else { return }
+        let text = await LyricsLookup.recheck(playableId: item.playableId, cache: cache) {
+            try await provider.fetchLyrics(playableId: item.playableId)
+        }
+        guard let text, nowPlaying?.playableId == item.playableId else { return }
+        lyrics = text
+        applyLyricsExplicitIfNeeded(for: item, lyrics: text)
     }
 
     private func applyLyricsExplicitIfNeeded(for item: QueueItem, lyrics: String) {

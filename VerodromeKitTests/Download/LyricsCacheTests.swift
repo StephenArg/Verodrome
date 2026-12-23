@@ -40,6 +40,53 @@ final class LyricsCacheTests: XCTestCase {
         XCTAssertNil(cache.load(id: "song1"))
     }
 
+    // MARK: - Asking again for word timings
+
+    private static let timedLine = "[00:01.00]Hello world"
+    private static let timedWords = "[00:01.00]<00:01.00>Hello <00:01.50>world"
+
+    /// Lyrics saved by an earlier version are asked about once, then left alone.
+    func testOldLyricsAreReplacedWhenTheServerHasWordTimings() async {
+        LyricsCache(root: root).store(id: "song1", text: Self.timedLine)
+        let cache = LyricsCache(root: root, wordTimingsSince: Date().addingTimeInterval(60))
+        let text = await LyricsLookup.recheck(playableId: "song1", cache: cache) { Self.timedWords }
+        XCTAssertEqual(text, Self.timedWords)
+        XCTAssertEqual(cache.load(id: "song1"), Self.timedWords)
+        XCTAssertFalse(cache.isDueForRecheck(id: "song1"))
+    }
+
+    func testLyricsWithLessTimingNeverReplaceTheSavedOnes() async {
+        let cache = LyricsCache(root: root)
+        cache.store(id: "song1", text: Self.timedLine)
+        cache.markRechecked(id: "song1", now: .distantPast)
+        for answer in ["Hello world", nil] {
+            cache.markRechecked(id: "song1", now: .distantPast)
+            let text = await LyricsLookup.recheck(playableId: "song1", cache: cache) { answer }
+            XCTAssertNil(text)
+            XCTAssertEqual(cache.load(id: "song1"), Self.timedLine)
+            XCTAssertFalse(cache.isDueForRecheck(id: "song1"), "asked and answered")
+        }
+    }
+
+    func testAnUnreachableServerIsAskedAgainNextTime() async {
+        let cache = LyricsCache(root: root)
+        cache.store(id: "song1", text: Self.timedLine)
+        cache.markRechecked(id: "song1", now: .distantPast)
+        let text = await LyricsLookup.recheck(playableId: "song1", cache: cache) { throw LibrarySyncerError.offline }
+        XCTAssertNil(text)
+        XCTAssertTrue(cache.isDueForRecheck(id: "song1"))
+    }
+
+    func testFreshLyricsAndWordTimingsAreLeftAlone() {
+        let cache = LyricsCache(root: root)
+        cache.store(id: "fresh", text: Self.timedLine)
+        XCTAssertFalse(cache.isDueForRecheck(id: "fresh"))
+        XCTAssertTrue(cache.isDueForRecheck(id: "fresh", now: Date().addingTimeInterval(31 * 24 * 60 * 60)))
+        cache.store(id: "words", text: Self.timedWords)
+        cache.markRechecked(id: "words", now: .distantPast)
+        XCTAssertFalse(cache.isDueForRecheck(id: "words"))
+    }
+
     func testResolvePrefersDiskOverServerAndEmbedded() async {
         let cache = LyricsCache(root: root)
         cache.store(id: "song1", text: "From disk")

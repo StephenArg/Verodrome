@@ -2,7 +2,8 @@ import SwiftUI
 import VerodromeKit
 
 /// Scrollable lyrics. When the lyrics carry timestamps the active line is
-/// highlighted and kept centered, and tapping a line seeks to it.
+/// highlighted and kept centered, and tapping a line seeks to it. With word timings the
+/// words of that line light up as they are sung.
 struct SyncedLyricsView: View {
     /// Observed here rather than in the player so the 0.25s clock only redraws
     /// the lyrics, not the whole player screen.
@@ -32,13 +33,23 @@ struct SyncedLyricsView: View {
     @State private var speedHoldConsumedThisPress = false
 
     private static let holdDuration: TimeInterval = 0.2
+    /// Opacity of whatever isn't being sung.
+    private static let dimmed = 0.35
+    /// The clock moves four times a second, so a line would light up when its first word is
+    /// already half over. This evens the delay out.
+    private static let wordLeadTime: TimeInterval = 0.12
 
     private var lines: [LyricLine] { player.lyricLines }
     private var isSynced: Bool { LyricsParser.isSynced(lines) }
 
     private var activeIndex: Int? {
         guard isSynced else { return nil }
-        return LyricsParser.activeIndex(in: lines, at: progress.currentTime)
+        let lead = showsWords ? Self.wordLeadTime : 0
+        return LyricsParser.activeIndex(in: lines, at: progress.currentTime + lead)
+    }
+
+    private var showsWords: Bool {
+        settings.wordByWordLyricsEnabled && LyricsParser.hasWordTimings(lines)
     }
 
     var body: some View {
@@ -122,12 +133,25 @@ struct SyncedLyricsView: View {
 
     @ViewBuilder
     private func lineView(_ line: LyricLine) -> some View {
+        let activeIndex = activeIndex
         let isActive = activeIndex == line.id
-        let styledText = lineText(line)
+        // The line before stays on the clock, as its last word can run into this one.
+        let isSungByWord = !line.words.isEmpty && showsWords
+            && (isActive || activeIndex.map { $0 - 1 } == line.id)
+        let styledText = Group {
+            if isSungByWord {
+                wordTimedText(line)
+            } else {
+                lineText(line)
+            }
+        }
             .font(.title3.weight(isActive ? .bold : .semibold))
             .multilineTextAlignment(alignment)
             .foregroundStyle(.primary)
-            .opacity(isSynced ? (isActive ? 1 : 0.35) : 1)
+            .opacity(isSynced ? (isActive ? 1 : Self.dimmed) : 1)
+            // Its words start out dimmed themselves, so fading the line in on top of that
+            // would make it blink.
+            .animation(isSungByWord && isActive ? nil : .easeInOut(duration: 0.25), value: isActive)
             .scaleEffect(isActive ? 1.04 : 1, anchor: anchor)
             .animation(.easeInOut(duration: 0.25), value: isActive)
             // Keep multi-line wrapping (horizontal flexible) but let the view
@@ -166,14 +190,43 @@ struct SyncedLyricsView: View {
         return Text(highlightedLine(display))
     }
 
+    /// The line redrawn as its words are sung, each one brightening over its own length.
+    private func wordTimedText(_ line: LyricLine) -> some View {
+        // Looked up here, as the closure runs for every frame.
+        let explicitRanges = settings.highlightExplicitLyrics ? explicitRanges(in: line.text) : []
+        let isPlaying = player.isPlaying
+        let rate = player.holdSpeedRate ?? player.playbackSpeed
+        return TimelineView(.animation(minimumInterval: 1 / 30, paused: !isPlaying)) { context in
+            let time = progress.time(at: context.date, isPlaying: isPlaying, rate: rate)
+            var text = AttributedString()
+            for word in line.words {
+                var piece = AttributedString(word.text)
+                let opacity = Self.dimmed + (1 - Self.dimmed) * word.sungFraction(at: time)
+                piece.foregroundColor = .primary.opacity(opacity)
+                text += piece
+            }
+            return Text(highlighting(explicitRanges, in: text))
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(line.text)
+    }
+
     private func highlightedLine(_ text: String) -> AttributedString {
-        var attributed = AttributedString(text)
+        highlighting(explicitRanges(in: text), in: AttributedString(text))
+    }
+
+    private func explicitRanges(in text: String) -> [Range<String.Index>] {
         let words = LyricsExplicitMatcher.activeWords(
             sensitivity: settings.explicitSensitivity,
             blacklist: settings.explicitBlacklistWords,
             whitelist: settings.explicitWhitelistWords
         )
-        for range in LyricsExplicitMatcher.matchingRanges(in: text, words: words) {
+        return LyricsExplicitMatcher.matchingRanges(in: text, words: words)
+    }
+
+    private func highlighting(_ ranges: [Range<String.Index>], in line: AttributedString) -> AttributedString {
+        var attributed = line
+        for range in ranges {
             guard let attributedRange = Range(range, in: attributed) else { continue }
             attributed[attributedRange].backgroundColor = Self.explicitHighlightColor
         }

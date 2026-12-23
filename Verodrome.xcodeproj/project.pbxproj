@@ -114,6 +114,7 @@
 		4C587D2CC050EA6A41FF90A5 /* VerodromeIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21F1E351E001D086403B6D6B /* VerodromeIntents.swift */; };
 		92347E28079942C40F01C4F1 /* ParkedPlaybackTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 482CA7C53815DE5BB2212552 /* ParkedPlaybackTests.swift */; };
 		386FB896D943596B8D229769 /* RemoteQueueSyncTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9375A2409D347370E50DC340 /* RemoteQueueSyncTests.swift */; };
+		7C9D1DC3CF329B95F2F07213 /* PlaybackReporterTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2977D4F30937F5A8E258ACF9 /* PlaybackReporterTests.swift */; };
 		A7F0C3E1B2D4A5968E7F1E02 /* CachingStreamSourceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7F0C3E1B2D4A5968E7F1E01 /* CachingStreamSourceTests.swift */; };
 		A7F0C3E1B2D4A5968E7F1C02 /* TranscodeStreamingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7F0C3E1B2D4A5968E7F1C01 /* TranscodeStreamingTests.swift */; };
 		501DA23A05801A7DF509C554 /* PlaybackSpeedSessionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 04ADCC840AD411868F32AD79 /* PlaybackSpeedSessionTests.swift */; };
@@ -152,6 +153,7 @@
 		65C831FF3C718B047BCE5235 /* RemoteCommandCenterHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2321871A9A13C811483AB629 /* RemoteCommandCenterHandler.swift */; };
 		144C3D111A8C5996F257D93E /* ReplayGainTags.swift in Sources */ = {isa = PBXBuildFile; fileRef = 83A026AED83ED69BF26EFBCC /* ReplayGainTags.swift */; };
 		D1DA33254EFED280DFFD7B80 /* RemoteQueueSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4F26E59F24D2A255742DC39 /* RemoteQueueSync.swift */; };
+		98731E08C4F60ECC12A6E8FC /* PlaybackReporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1CBD411B1CD77C5EB2DC1DF /* PlaybackReporter.swift */; };
 		660650936A5CFC6F370807EC /* LibraryListFetchTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 091EF6AD0C1B636EEE37B3FE /* LibraryListFetchTests.swift */; };
 		6733B55624122169F0BDAD50 /* subsonic_genres.xml in Resources */ = {isa = PBXBuildFile; fileRef = E7C5E3FA7CA37D318ADFC38E /* subsonic_genres.xml */; };
 		6A234B7232F990728B4E0734 /* SwiftDataLibraryIngester.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3CD85A26C5C9A07EE35D4BDF /* SwiftDataLibraryIngester.swift */; };
@@ -463,6 +465,7 @@
 		042C124F32ED5EB7C66EA8D8 /* Verodrome.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Verodrome.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		482CA7C53815DE5BB2212552 /* ParkedPlaybackTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ParkedPlaybackTests.swift; sourceTree = "<group>"; };
 		9375A2409D347370E50DC340 /* RemoteQueueSyncTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteQueueSyncTests.swift; sourceTree = "<group>"; };
+		2977D4F30937F5A8E258ACF9 /* PlaybackReporterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackReporterTests.swift; sourceTree = "<group>"; };
 		A7F0C3E1B2D4A5968E7F1E01 /* CachingStreamSourceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CachingStreamSourceTests.swift; sourceTree = "<group>"; };
 		A7F0C3E1B2D4A5968E7F1C01 /* TranscodeStreamingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TranscodeStreamingTests.swift; sourceTree = "<group>"; };
 		04ADCC840AD411868F32AD79 /* PlaybackSpeedSessionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackSpeedSessionTests.swift; sourceTree = "<group>"; };
@@ -512,6 +515,7 @@
 		2321871A9A13C811483AB629 /* RemoteCommandCenterHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteCommandCenterHandler.swift; sourceTree = "<group>"; };
 		83A026AED83ED69BF26EFBCC /* ReplayGainTags.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReplayGainTags.swift; sourceTree = "<group>"; };
 		C4F26E59F24D2A255742DC39 /* RemoteQueueSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteQueueSync.swift; sourceTree = "<group>"; };
+		E1CBD411B1CD77C5EB2DC1DF /* PlaybackReporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackReporter.swift; sourceTree = "<group>"; };
 		23D269C798CDF5CD2C5ECBB5 /* SongRadioQueue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SongRadioQueue.swift; sourceTree = "<group>"; };
 		24C6AD5AF24D7BB5043491FE /* AmpacheApi.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AmpacheApi.swift; sourceTree = "<group>"; };
 		25BFED56C9D660AFCC2E15D7 /* HomeGridAssembler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeGridAssembler.swift; sourceTree = "<group>"; };
@@ -1038,6 +1042,7 @@
 				2321871A9A13C811483AB629 /* RemoteCommandCenterHandler.swift */,
 				83A026AED83ED69BF26EFBCC /* ReplayGainTags.swift */,
 				C4F26E59F24D2A255742DC39 /* RemoteQueueSync.swift */,
+				E1CBD411B1CD77C5EB2DC1DF /* PlaybackReporter.swift */,
 				611D7E3EF8E015ED10CDCB24 /* ScrobbleSyncer.swift */,
 			);
 			path = Player;
@@ -1335,6 +1340,7 @@
 				F468D7484BE1C2293733AB52 /* OfflineFailoverTests.swift */,
 				482CA7C53815DE5BB2212552 /* ParkedPlaybackTests.swift */,
 				9375A2409D347370E50DC340 /* RemoteQueueSyncTests.swift */,
+				2977D4F30937F5A8E258ACF9 /* PlaybackReporterTests.swift */,
 				A7F0C3E1B2D4A5968E7F1E01 /* CachingStreamSourceTests.swift */,
 				A7F0C3E1B2D4A5968E7F1C01 /* TranscodeStreamingTests.swift */,
 				04ADCC840AD411868F32AD79 /* PlaybackSpeedSessionTests.swift */,
@@ -1879,6 +1885,7 @@
 				8816DAA47D75146425772B84 /* PlayableCacheTests.swift in Sources */,
 				92347E28079942C40F01C4F1 /* ParkedPlaybackTests.swift in Sources */,
 				386FB896D943596B8D229769 /* RemoteQueueSyncTests.swift in Sources */,
+				7C9D1DC3CF329B95F2F07213 /* PlaybackReporterTests.swift in Sources */,
 				A7F0C3E1B2D4A5968E7F1E02 /* CachingStreamSourceTests.swift in Sources */,
 				A7F0C3E1B2D4A5968E7F1C02 /* TranscodeStreamingTests.swift in Sources */,
 				501DA23A05801A7DF509C554 /* PlaybackSpeedSessionTests.swift in Sources */,
@@ -2011,6 +2018,7 @@
 				65C831FF3C718B047BCE5235 /* RemoteCommandCenterHandler.swift in Sources */,
 				144C3D111A8C5996F257D93E /* ReplayGainTags.swift in Sources */,
 				D1DA33254EFED280DFFD7B80 /* RemoteQueueSync.swift in Sources */,
+				98731E08C4F60ECC12A6E8FC /* PlaybackReporter.swift in Sources */,
 				D247FF4DAD5EC172EBA7024F /* ScrobbleSyncer.swift in Sources */,
 				647447107256DCA4D9C944DC /* SettingEnumerations.swift in Sources */,
 				836F80FDFACE3C6AFFB887A7 /* SettingsStore.swift in Sources */,

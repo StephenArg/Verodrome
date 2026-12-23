@@ -453,8 +453,8 @@ enum SubsonicParsers {
     }
 
     /// Parses classic `getLyrics` or OpenSubsonic `getLyricsBySongId` / structured lyrics.
-    /// Synced lines are rendered as LRC (`[mm:ss.xx]text`) so timestamps survive the
-    /// plain-text lyrics pipeline.
+    /// Synced lines are rendered as LRC (`[mm:ss.xx]text`, with word tags where the server
+    /// has them) so timestamps survive the plain-text lyrics pipeline.
     static func parseLyrics(data: Data) throws -> String? {
         try checkForError(data: data)
         let root = try GenericXmlParser().parse(data: data)
@@ -463,19 +463,24 @@ enum SubsonicParsers {
         // Preferred over the classic element because a response can carry both and
         // only this one can be timestamped.
         if let list = root.firstChild(named: "lyricsList") {
+            // Asking for word timings also brings translations and pronunciations, which
+            // servers leave out otherwise.
             let structured = list.descendants(named: "structuredLyrics")
+                .filter { ($0.attributes["kind"] ?? "main") == "main" }
             var lines: [String] = []
             for block in structured {
                 let offset = Int(block.attributes["offset"] ?? "") ?? 0
                 let lineNodes = block.children(named: "line")
+                let cueLines = Dictionary(grouping: block.children(named: "cueLine")) { $0.attributes["index"] ?? "" }
                 if !lineNodes.isEmpty {
-                    for node in lineNodes {
+                    for (index, node) in lineNodes.enumerated() {
                         guard let start = node.attributes["start"], let milliseconds = Int(start) else {
                             lines.append(node.text)
                             continue
                         }
                         // Positive means the lyrics appear sooner, as with an LRC `[offset:]`.
-                        lines.append(LyricsParser.timestamp(forMilliseconds: milliseconds - offset) + node.text)
+                        let text = cueLines[String(index)].flatMap { wordTaggedText($0, offset: offset) } ?? node.text
+                        lines.append(LyricsParser.timestamp(forMilliseconds: milliseconds - offset) + text)
                     }
                 } else {
                     let text = block.text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -492,6 +497,49 @@ enum SubsonicParsers {
         }
 
         return nil
+    }
+
+    /// A line's `cueLine` elements as text with word tags. There is one element per voice,
+    /// the lead first. Nil when the timings don't fit the text, so the plain line is used.
+    private static func wordTaggedText(_ cueLines: [XmlNode], offset: Int) -> String? {
+        var voices: [String] = []
+        for cueLine in cueLines {
+            // Positions count bytes of `value`. The text of the `cue` elements is no help:
+            // this parser trims it, and some of them are just the space between two words.
+            let bytes = Array((cueLine.attributes["value"] ?? "").utf8)
+            var text = ""
+            var position = 0
+
+            func append(upTo end: Int) -> Bool {
+                guard position <= end, end <= bytes.count,
+                      let part = String(bytes: bytes[position..<end], encoding: .utf8) else { return false }
+                text += part
+                position = end
+                return true
+            }
+
+            let cues = cueLine.children(named: "cue")
+            for (index, cue) in cues.enumerated() {
+                guard let start = intValue(cue.attributes["start"]),
+                      let first = intValue(cue.attributes["byteStart"]),
+                      let last = intValue(cue.attributes["byteEnd"]),
+                      append(upTo: first)
+                else { return nil }
+                text += LyricsParser.wordTag(forMilliseconds: start - offset)
+                guard append(upTo: last + 1) else { return nil }
+                // The next word's tag ends this one, unless there is a pause or untimed
+                // text between them.
+                let next = cues.indices.contains(index + 1) ? cues[index + 1] : nil
+                if let end = intValue(cue.attributes["end"]),
+                   next == nil || intValue(next?.attributes["start"]) != end || intValue(next?.attributes["byteStart"]) != position {
+                    text += LyricsParser.wordTag(forMilliseconds: end - offset)
+                }
+            }
+            guard !cues.isEmpty, append(upTo: bytes.count) else { return nil }
+            voices.append(text)
+        }
+        // A line break would end the LRC line.
+        return voices.joined(separator: " ").components(separatedBy: .newlines).joined(separator: " ")
     }
 
     static func parseSong(data: Data) throws -> IngestSong? {

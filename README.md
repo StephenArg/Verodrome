@@ -58,6 +58,7 @@ Verodrome is a native iPhone, iPad and CarPlay music player for your self-hosted
 ### Lyrics
 
 - **Synced (timestamped) and plain lyrics** from your server.
+- **Word-by-word lyrics**: each word lights up as it is sung, when the server sends word timings (Navidrome does for lyrics files that have them, such as enhanced LRC and TTML). Turn it off in Now Playing settings.
 - **LRCLIB fallback**: when the server has no lyrics, Verodrome looks them up on lrclib.net.
 - Lyrics are saved for offline use. You can show the cover art for a moment before lyrics fade in.
 
@@ -87,6 +88,7 @@ Verodrome is a native iPhone, iPad and CarPlay music player for your self-hosted
 ### Scrobbling & ratings
 
 - Reports plays to your server, with a choice of when a play counts: at start, 25%, halfway or 4 minutes, 75%, at the end, or never.
+- **Live playback status**: the server's now-playing list shows the song, whether it is paused, and where you are in it (Navidrome and other servers with OpenSubsonic playback reports). Turn it off in Playback settings.
 - Star ratings with a draggable control, and favorites for songs, albums, artists and playlists.
 
 ### Sharing

@@ -281,9 +281,39 @@ public final class SubsonicServerApi: @unchecked Sendable {
         )
     }
 
-    /// OpenSubsonic `getLyricsBySongId`, falling back to classic `getLyrics`.
+    /// Tells the server what this device is doing. Plays are counted through `scrobble`, by
+    /// the user's own rule, so the server is asked not to count them from this as well.
+    ///
+    /// A server without the call only knows "now playing", which can't say that playback
+    /// paused or stopped.
+    public func reportPlayback(_ report: PlaybackReport) async throws {
+        guard try await openSubsonicExtensions().contains("playbackReport") else {
+            if report.state == .playing {
+                try await scrobble(id: report.songId, time: Date(), submission: false)
+            }
+            return
+        }
+        try Task.checkCancellation()
+        _ = try await request(
+            method: "reportPlayback",
+            parameters: [
+                "mediaId": songIdForRequest(report.songId),
+                "mediaType": "song",
+                "positionMs": String(max(0, report.positionMs)),
+                "state": report.state.rawValue,
+                "playbackRate": String(report.rate),
+                "ignoreScrobble": "true"
+            ],
+            // Navidrome keeps one entry per device, and takes two iPhones running the same
+            // app for one without this.
+            headers: ["X-ND-Client-Unique-Id": PlaybackReport.deviceId]
+        )
+    }
+
+    /// OpenSubsonic `getLyricsBySongId`, with word timings where the server has them. A
+    /// server that doesn't know `enhanced` ignores it.
     public func getLyricsBySongId(id: String) async throws -> Data {
-        try await request(method: "getLyricsBySongId", parameters: ["id": songIdForRequest(id)])
+        try await request(method: "getLyricsBySongId", parameters: ["id": songIdForRequest(id), "enhanced": "true"])
     }
 
     public func getLyrics(artist: String, title: String) async throws -> Data {
@@ -473,10 +503,13 @@ public final class SubsonicServerApi: @unchecked Sendable {
         method: String,
         parameters: [String: String] = [:],
         repeating: [String: [String]] = [:],
-        asForm: Bool = false
+        asForm: Bool = false,
+        headers: [String: String] = [:]
     ) async throws -> Data {
         let url = try buildURL(method: method, parameters: parameters, repeating: repeating)
-        let response = await session.request(asForm ? Self.formRequest(url) : URLRequest(url: url))
+        var urlRequest = asForm ? Self.formRequest(url) : URLRequest(url: url)
+        for (name, value) in headers { urlRequest.setValue(value, forHTTPHeaderField: name) }
+        let response = await session.request(urlRequest)
             .validate(statusCode: 200..<300)
             .serializingData()
             .response

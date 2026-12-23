@@ -97,6 +97,13 @@ struct PlaybackSettingsView: View {
             } footer: {
                 Text("When a track has played far enough to report to your server as a play. Plays that happen offline are held and sent on the next connection. Never also stops Verodrome from counting plays on this device.")
             }
+
+            Section {
+                Toggle("Live Playback Status", isOn: $settings.playbackReportEnabled)
+                    .onChange(of: settings.playbackReportEnabled) { _, _ in settings.save() }
+            } footer: {
+                Text("Shows your server what is playing on this device, whether it is paused, and where you are in the song. Servers that pass this on to services such as Last.fm do that too. Turn it off and the server only hears about plays once they count.")
+            }
         }
         .verodromePlainList()
         .navigationTitle("Playback")

@@ -173,7 +173,7 @@ public protocol LibrarySyncer: Sendable {
     func setRating(entityId: String, type: LibraryEntityType, rating: Int) async throws
 
     func scrobble(playableId: String, timestamp: Date, duration: TimeInterval?) async throws
-    func reportNowPlaying(playableId: String, position: TimeInterval) async throws
+    func reportPlayback(_ report: PlaybackReport) async throws
 
     func createPlaylist(name: String) async throws -> String
     func renamePlaylist(id: String, name: String) async throws

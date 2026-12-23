@@ -6,8 +6,25 @@ import VerodromeKit
 /// that only need now-playing identity are not redrawn on every progress tick.
 @MainActor
 final class PlayerProgressModel: ObservableObject {
-    @Published var currentTime: TimeInterval = 0
+    @Published var currentTime: TimeInterval = 0 {
+        didSet { restartClock() }
+    }
     @Published var duration: TimeInterval = 0
+    private var updatedAt = Date()
+
+    /// The longest gap between two updates that is filled in. After that the player isn't
+    /// moving, for example because it is waiting for the network.
+    private static let longestGap: TimeInterval = 0.5
+
+    /// Where playback is at `date`, for anything that has to move more smoothly than the
+    /// four updates a second.
+    func time(at date: Date, isPlaying: Bool, rate: Float) -> TimeInterval {
+        guard isPlaying else { return currentTime }
+        return currentTime + min(max(0, date.timeIntervalSince(updatedAt)), Self.longestGap) * Double(rate)
+    }
+
+    /// Counts from now on. For when playback resumes, since the time paused must not count.
+    func restartClock() { updatedAt = Date() }
 }
 
 /// Narrow now-playing identity. Kept separate from `PlayerViewModel` so library lists
@@ -177,6 +194,7 @@ final class PlayerViewModel: ObservableObject {
         }.store(in: &cancellables)
         impl.$isPlaying.receive(on: DispatchQueue.main).sink { [weak self] value in
             self?.nowPlaying.isPlaying = value
+            self?.progress.restartClock()
         }.store(in: &cancellables)
         impl.$currentItem.receive(on: DispatchQueue.main).sink { [weak self] item in
             guard let self else { return }

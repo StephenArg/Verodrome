@@ -140,6 +140,67 @@ final class SubsonicParserTests: XCTestCase {
         XCTAssertEqual(lyrics, "[00:00.00]First line\n[00:12.34]Second line\n[01:05.50]Third line")
     }
 
+    private func enhancedLyrics(_ structured: String) throws -> String? {
+        let xml = #"<subsonic-response status="ok" version="1.16.1"><lyricsList>\#(structured)</lyricsList></subsonic-response>"#
+        return try SubsonicParsers.parseLyrics(data: Data(xml.utf8))
+    }
+
+    /// The example from the OpenSubsonic docs: positions are bytes, and the space between
+    /// two words is a cue of its own.
+    func testWordTimingsBecomeWordTags() throws {
+        let lyrics = try enhancedLyrics("""
+        <structuredLyrics kind="main" lang="ko" synced="true">
+          <line start="2747" end="4500">눈을 뜬</line><line start="6214">plain</line>
+          <cueLine index="0" start="2747" end="4500" value="눈을 뜬">
+            <cue start="2747" end="3018" byteStart="0" byteEnd="2">눈</cue>
+            <cue start="3018" end="3179" byteStart="3" byteEnd="5">을</cue>
+            <cue start="3179" end="3582" byteStart="6" byteEnd="6"> </cue>
+            <cue start="3582" end="4100" byteStart="7" byteEnd="9">뜬</cue>
+          </cueLine>
+        </structuredLyrics>
+        <structuredLyrics kind="translation" lang="eng" synced="true"><line start="2747">I opened</line></structuredLyrics>
+        """)
+        XCTAssertEqual(lyrics, "[00:02.74]<00:02.74>눈<00:03.01>을<00:03.17> <00:03.58>뜬<00:04.10>\n[00:06.21]plain")
+    }
+
+    func testPausesUntimedTextAndTheOffsetSurvive() throws {
+        let lyrics = try enhancedLyrics("""
+        <structuredLyrics synced="true" offset="100"><line start="1000">Oh love love me</line>
+        <cueLine index="0" start="1000" value="Oh love love me">
+          <cue start="1000" end="1300" byteStart="0" byteEnd="1">Oh</cue>
+          <cue start="1900" end="2300" byteStart="8" byteEnd="11">love</cue>
+          <cue start="2300" end="2600" byteStart="13" byteEnd="14">me</cue>
+        </cueLine></structuredLyrics>
+        """)
+        XCTAssertEqual(lyrics, "[00:00.90]<00:00.90>Oh<00:01.20> love <00:01.80>love<00:02.20> <00:02.20>me<00:02.50>")
+        XCTAssertEqual(LyricsParser.parse(lyrics ?? "").first?.text, "Oh love love me")
+    }
+
+    func testBackingVocalsFollowTheLead() throws {
+        let lyrics = try enhancedLyrics("""
+        <structuredLyrics kind="main" synced="true"><line start="1000">Hello echo</line>
+        <agent id="lead" role="main"/><agent id="backing" role="bg"/>
+        <cueLine index="0" agentId="lead" start="1000" value="Hello"><cue start="1000" end="2800" byteStart="0" byteEnd="4">Hello</cue></cueLine>
+        <cueLine index="0" agentId="backing" start="1000" value="echo"><cue start="2000" end="2500" byteStart="0" byteEnd="3">echo</cue></cueLine>
+        </structuredLyrics>
+        """)
+        let line = try XCTUnwrap(LyricsParser.parse(lyrics ?? "").first)
+        XCTAssertEqual(line.text, "Hello echo")
+        XCTAssertEqual(line.words.first, LyricWord(text: "Hello", start: 1, end: 2.8))
+        XCTAssertEqual(line.words.last, LyricWord(text: "echo", start: 2, end: 2.5))
+    }
+
+    /// Positions outside the text, or halfway through a character, leave the plain line.
+    func testTimingsThatDoNotFitTheTextAreDropped() throws {
+        for (first, last) in [(0, 99), (4, 2), (0, 0)] {
+            let lyrics = try enhancedLyrics("""
+            <structuredLyrics synced="true"><line start="1000">눈을</line><cueLine index="0" value="눈을">
+            <cue start="1000" byteStart="\(first)" byteEnd="\(last)">x</cue></cueLine></structuredLyrics>
+            """)
+            XCTAssertEqual(lyrics, "[00:01.00]눈을")
+        }
+    }
+
     func testMusicDirectoryParser() throws {
         let data = try fixture("subsonic_music_directory.xml")
         let entries = try SubsonicParsers.parseMusicDirectory(data: data)

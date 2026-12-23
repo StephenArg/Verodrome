@@ -34,6 +34,8 @@ public final class VerodromeKit: ObservableObject {
     public private(set) var scrobbleSyncer: ScrobbleSyncer?
     public let remoteQueue = RemoteQueueSync()
     private var remoteQueueCancellables = Set<AnyCancellable>()
+    private let playbackReporter = PlaybackReporter()
+    private var playbackReporterCancellables = Set<AnyCancellable>()
     public private(set) var audioSessionHandler = AudioSessionHandler()
     public private(set) var nowPlayingHandler = NowPlayingInfoCenterHandler()
     public private(set) var remoteCommandHandler = RemoteCommandCenterHandler()
@@ -100,7 +102,7 @@ public final class VerodromeKit: ObservableObject {
 
         let lyricsRoot = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("VerodromeLyrics", isDirectory: true)
-        let lyrics = LyricsCache(root: lyricsRoot)
+        let lyrics = LyricsCache(root: lyricsRoot, wordTimingsSince: Self.wordTimingsSince())
         self.lyricsCache = lyrics
 
         let urlProvider = BackendURLProvider(backend: backendProxy)
@@ -128,6 +130,7 @@ public final class VerodromeKit: ObservableObject {
         facade.attachArtworkResolver(artworkResolver)
 
         attachRemoteQueue(player: facade, queue: queue)
+        attachPlaybackReporter(player: facade, backend: backendPlayer)
 
         // Bring the last session's queue back before anything else reads the player, so
         // the mini player and queue screen are populated on the first frame. The track
@@ -254,16 +257,7 @@ public final class VerodromeKit: ObservableObject {
             play: { [weak player] items, index, position in
                 await player?.play(items: items, startAt: index, position: position)
             },
-            beginBackgroundWork: {
-                var id = UIBackgroundTaskIdentifier.invalid
-                let end = {
-                    guard id != .invalid else { return }
-                    UIApplication.shared.endBackgroundTask(id)
-                    id = .invalid
-                }
-                id = UIApplication.shared.beginBackgroundTask(withName: "SaveQueue", expirationHandler: end)
-                return end
-            }
+            beginBackgroundWork: { Self.beginBackgroundWork(named: "SaveQueue") }
         ))
         player.$isPlaying.dropFirst().removeDuplicates()
             .receive(on: DispatchQueue.main)
@@ -278,6 +272,63 @@ public final class VerodromeKit: ObservableObject {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] in self?.remoteQueue.settingChanged(isEnabled: $0) }
             .store(in: &remoteQueueCancellables)
+    }
+
+    private func attachPlaybackReporter(player: PlayerFacadeImpl, backend: BackendAudioPlayer) {
+        playbackReporter.attach(PlaybackReporter.Environment(
+            isEnabled: { [weak self] in self?.settings.playbackReportEnabled ?? false },
+            playback: { [weak player, weak backend] in
+                guard let player, let backend, let item = player.currentItem,
+                      item.kind == .song, !item.isLiveStream else { return nil }
+                return PlaybackReporter.Playback(
+                    songId: item.playableId,
+                    entryId: item.entryId,
+                    position: player.currentTime,
+                    rate: backend.playbackRate,
+                    isPlaying: player.isPlaying,
+                    isLoading: backend.isLoadingTrack
+                )
+            },
+            send: { [weak self] report in
+                guard let self, !self.settings.offlineModeEnabled else { throw LibrarySyncerError.offline }
+                guard let syncer = self.activeLibrarySyncer else { throw BackendError.notAuthenticated }
+                try await syncer.reportPlayback(report)
+            },
+            beginBackgroundWork: { Self.beginBackgroundWork(named: "ReportPlayback") }
+        ))
+        Publishers.MergeMany(
+            player.$isPlaying.map { _ in () }.eraseToAnyPublisher(),
+            player.$currentItem.map { _ in () }.eraseToAnyPublisher(),
+            player.$currentTime.map { _ in () }.eraseToAnyPublisher(),
+            backend.$playbackRate.map { _ in () }.eraseToAnyPublisher(),
+            backend.$isLoadingTrack.map { _ in () }.eraseToAnyPublisher(),
+            settings.$playbackReportEnabled.map { _ in () }.eraseToAnyPublisher()
+        )
+        .receive(on: DispatchQueue.main)
+        .sink { [weak self] in self?.playbackReporter.playbackChanged() }
+        .store(in: &playbackReporterCancellables)
+    }
+
+    /// Keeps the app running for a moment after it loses the foreground. Call the result
+    /// when done.
+    private static func beginBackgroundWork(named name: String) -> () -> Void {
+        var id = UIBackgroundTaskIdentifier.invalid
+        let end = {
+            guard id != .invalid else { return }
+            UIApplication.shared.endBackgroundTask(id)
+            id = .invalid
+        }
+        id = UIApplication.shared.beginBackgroundTask(withName: name, expirationHandler: end)
+        return end
+    }
+
+    /// When this installation first ran a version that asks for word timings.
+    private static func wordTimingsSince() -> Date {
+        let key = "lyrics.wordTimingsSince"
+        if let stored = UserDefaults.standard.object(forKey: key) as? Date { return stored }
+        let now = Date()
+        UserDefaults.standard.set(now, forKey: key)
+        return now
     }
 
     /// Parks the restored queue's track, so the app comes back where it left off without
@@ -352,6 +403,7 @@ public final class VerodromeKit: ObservableObject {
         )
         try accountStore.saveCredentials(storedCreds, for: info)
         remoteQueue.accountWillChange()
+        playbackReporter.accountWillChange()
         accountStore.setActiveAccount(info)
         credentialRecheck.cancel()
         dropActiveSyncer()
@@ -502,6 +554,7 @@ public final class VerodromeKit: ObservableObject {
     public func logout() {
         credentialRecheck.cancel()
         remoteQueue.accountWillChange()
+        playbackReporter.accountWillChange()
         backendProxy.logout()
         dropActiveSyncer()
         ShareActions.shared.reset()
@@ -622,6 +675,7 @@ public final class VerodromeKit: ObservableObject {
             throw BackendError.notAuthenticated
         }
         remoteQueue.accountWillChange()
+        playbackReporter.accountWillChange()
         accountStore.setActiveAccount(info)
         observableSettings.reload(accountKey: info.key)
         // The playing queue points at the previous library. Empty it, leaving that
@@ -679,6 +733,7 @@ public final class VerodromeKit: ObservableObject {
         if wasActive {
             credentialRecheck.cancel()
             remoteQueue.accountWillChange()
+            playbackReporter.accountWillChange()
         }
         accountStore.removeAccount(info)
         if wasActive {

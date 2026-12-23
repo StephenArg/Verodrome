@@ -242,9 +242,9 @@ public final class AmpacheLibrarySyncer: LibrarySyncer, @unchecked Sendable {
         try await server.scrobble(songId: playableId, timestamp: timestamp, duration: duration)
     }
 
-    public func reportNowPlaying(playableId: String, position: TimeInterval) async throws {
+    public func reportPlayback(_ report: PlaybackReport) async throws {
         // Ampache has no dedicated now-playing endpoint; scrobble-on-play is handled separately.
-        _ = (playableId, position)
+        _ = report
     }
 
     public func createPlaylist(name: String) async throws -> String {

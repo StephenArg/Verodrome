@@ -8,9 +8,14 @@ public final class LyricsCache: @unchecked Sendable {
     private let root: URL
     private let fileManager: FileManager
     private let lock = NSLock()
+    /// Files from before this were saved by a version that didn't ask for word timings.
+    private let wordTimingsSince: Date
+    /// How long lyrics without word timings are taken at face value.
+    private static let recheckInterval: TimeInterval = 30 * 24 * 60 * 60
 
-    public init(root: URL? = nil, fileManager: FileManager = .default) {
+    public init(root: URL? = nil, fileManager: FileManager = .default, wordTimingsSince: Date = .distantPast) {
         self.fileManager = fileManager
+        self.wordTimingsSince = wordTimingsSince
         if let root {
             self.root = root
         } else {
@@ -48,6 +53,19 @@ public final class LyricsCache: @unchecked Sendable {
         } catch {
             return false
         }
+    }
+
+    /// Whether to ask the server again for lyrics that only have line timings, or none.
+    func isDueForRecheck(id: String, now: Date = Date()) -> Bool {
+        guard let text = load(id: id), !LyricsParser.hasWordTimings(LyricsParser.parse(text)),
+              let saved = try? fileManager.attributesOfItem(atPath: fileURL(for: id).path)[.modificationDate] as? Date
+        else { return false }
+        return saved < max(wordTimingsSince, now.addingTimeInterval(-Self.recheckInterval))
+    }
+
+    /// The server had nothing better, so leave these alone for a while.
+    func markRechecked(id: String, now: Date = Date()) {
+        try? fileManager.setAttributes([.modificationDate: now], ofItemAtPath: fileURL(for: id).path)
     }
 
     public func remove(id: String) {
@@ -133,6 +151,35 @@ public enum LyricsLookup {
             return normalized
         }
         return nil
+    }
+
+    /// Asks the server again about lyrics saved without word timings, when that is due.
+    /// Returns its answer if it replaced the saved ones. Lyrics with less timing than the
+    /// saved ones never do: those may have come from LRCLIB because the server had none.
+    static func recheck(
+        playableId: String,
+        cache: LyricsCache,
+        fetchFromServer: () async throws -> String?
+    ) async -> String? {
+        guard cache.isDueForRecheck(id: playableId), let saved = cache.load(id: playableId) else { return nil }
+        let response: String?
+        do {
+            response = try await fetchFromServer()
+        } catch {
+            return nil
+        }
+        guard let answer = response.flatMap(nonEmpty), answer != saved,
+              timingDetail(answer) >= timingDetail(saved) else {
+            cache.markRechecked(id: playableId)
+            return nil
+        }
+        cache.store(id: playableId, text: answer)
+        return answer
+    }
+
+    private static func timingDetail(_ text: String) -> Int {
+        let lines = LyricsParser.parse(text)
+        return LyricsParser.hasWordTimings(lines) ? 2 : LyricsParser.isSynced(lines) ? 1 : 0
     }
 
     private static func nonEmpty(_ text: String) -> String? {

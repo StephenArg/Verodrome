@@ -25,6 +25,8 @@ struct NowPlayingSettingsView: View {
                     .onChange(of: settings.showMiniLyrics) { _, _ in settings.save() }
                 Toggle("Look Up Lyrics on LRCLIB", isOn: $settings.lrcLibLyricsEnabled)
                     .onChange(of: settings.lrcLibLyricsEnabled) { _, _ in settings.save() }
+                Toggle("Word-by-Word Lyrics", isOn: $settings.wordByWordLyricsEnabled)
+                    .onChange(of: settings.wordByWordLyricsEnabled) { _, _ in settings.save() }
                 Picker("Hold Artwork Before Lyrics", selection: $settings.lyricsArtworkHold) {
                     ForEach(LyricsArtworkHold.allCases) { hold in
                         Text(hold.label).tag(hold)
@@ -34,7 +36,7 @@ struct NowPlayingSettingsView: View {
             } header: {
                 Text("Lyrics")
             } footer: {
-                Text("Turning off Load Lyrics When Available stops Verodrome from asking the server for lyrics at all. When the server has none, Look Up Lyrics on LRCLIB fetches them from lrclib.net and saves them for offline. Hold Artwork keeps the cover visible briefly on each track before lyrics fade in.")
+                Text("Turning off Load Lyrics When Available stops Verodrome from asking the server for lyrics at all. When the server has none, Look Up Lyrics on LRCLIB fetches them from lrclib.net and saves them for offline. Word-by-Word Lyrics lights up each word as it is sung, for songs whose lyrics on your server include word timing. Hold Artwork keeps the cover visible briefly on each track before lyrics fade in.")
             }
 
             Section {

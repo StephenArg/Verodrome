@@ -294,10 +294,9 @@ public final class SubsonicLibrarySyncer: LibrarySyncer, @unchecked Sendable {
         try await server.scrobble(id: playableId, time: timestamp)
     }
 
-    public func reportNowPlaying(playableId: String, position: TimeInterval) async throws {
-        _ = position
-        // Subsonic reports now-playing via scrobble with submission=false.
-        try await server.scrobble(id: playableId, time: Date(), submission: false)
+    public func reportPlayback(_ report: PlaybackReport) async throws {
+        try CommonLibrarySyncer.requireNetwork(isConnected: isConnected())
+        try await server.reportPlayback(report)
     }
 
     public func createPlaylist(name: String) async throws -> String {
@@ -483,15 +482,9 @@ extension SubsonicLibrarySyncer: LyricsProviding {
             return text
         }
 
-        var artist: String?
-        var title: String?
-        if let songData = try? await server.getSong(id: playableId),
-           let song = try? SubsonicParsers.parseSong(data: songData) {
-            artist = song.artistName
-            title = song.title
-        }
-
-        guard let artist, let title, !artist.isEmpty, !title.isEmpty else { return nil }
+        // Thrown rather than taken for "no lyrics", so a dropped connection can be told apart.
+        let song = try SubsonicParsers.parseSong(data: try await server.getSong(id: playableId))
+        guard let artist = song?.artistName, let title = song?.title, !artist.isEmpty, !title.isEmpty else { return nil }
         let data = try await server.getLyrics(artist: artist, title: title)
         return try SubsonicParsers.parseLyrics(data: data)
     }
