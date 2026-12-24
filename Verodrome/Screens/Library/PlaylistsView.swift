@@ -28,6 +28,7 @@ struct PlaylistsView: View {
             // where a dragged one belongs among the rest.
             onMoveFavorite: searchText.isEmpty && debouncedSearch.isEmpty ? moveFavorite : nil
         )
+        .reachingUnderNavigationBar()
         .verodromeScreenBackground()
         .navigationTitle("Playlists")
         .searchable(text: $searchText, prompt: "Filter playlists")

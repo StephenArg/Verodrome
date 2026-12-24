@@ -10,10 +10,13 @@ import VerodromeKit
 /// replaces the menu when the selection or filter actually changes.
 struct LibrarySortMenu: View {
     @EnvironmentObject private var settings: SettingsStore
+    @EnvironmentObject private var themeManager: ThemeManager
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @Binding var selection: LibrarySortOption
     let options: [LibrarySortOption]
-    /// Songs-only. When set, a second section toggles a downloaded-only filter.
+    /// Songs-only. When set, a second section toggles a downloaded-only filter, and the
+    /// button grows a lit download segment while it's on.
     var downloadedOnly: Binding<Bool>? = nil
     /// Artists-only. When set with options, a second section picks a credited role.
     var artistRole: Binding<ArtistRoleFilter>? = nil
@@ -25,7 +28,26 @@ struct LibrarySortMenu: View {
     /// (a playlist's songs) keeps the arrows.
     var symbolName: String = "slider.horizontal.3"
 
+    private var isDownloadedOnly: Bool { downloadedOnly?.wrappedValue == true }
+
     var body: some View {
+        HStack(spacing: 0) {
+            // The menu that says so is closed most of the time, and a list that is
+            // missing songs should show why.
+            if isDownloadedOnly {
+                DownloadedOnlySegment(tint: tint ?? themeManager.accentColor) {
+                    Haptics.impact(.light)
+                    toggleDownloadedOnly()
+                }
+                .transition(reduceMotion ? .opacity : .scale(scale: 0.4).combined(with: .opacity))
+            }
+            menuButton
+        }
+        .background { DownloadedOnlySegment.Joint(isVisible: isDownloadedOnly) }
+        .animation(.snappy(duration: 0.3), value: isDownloadedOnly)
+    }
+
+    private var menuButton: some View {
         LibrarySortMenuButton(
             selection: selection,
             options: options,
@@ -38,12 +60,7 @@ struct LibrarySortMenu: View {
                 selection = option
                 settings.save()
             },
-            onToggleDownloaded: downloadedOnly.map { binding in
-                {
-                    binding.wrappedValue.toggle()
-                    settings.save()
-                }
-            },
+            onToggleDownloaded: downloadedOnly == nil ? nil : toggleDownloadedOnly,
             onSelectRole: artistRole.map { binding in
                 { role in
                     binding.wrappedValue = role
@@ -53,12 +70,60 @@ struct LibrarySortMenu: View {
         )
         .frame(width: 44, height: 44)
         .accessibilityLabel(Self.accessibilityLabel(for: symbolName))
+        .accessibilityValue(isDownloadedOnly ? "Downloaded only" : "")
+    }
+
+    private func toggleDownloadedOnly() {
+        downloadedOnly?.wrappedValue.toggle()
+        settings.save()
     }
 
     static let sortOnlySymbol = "arrow.up.arrow.down"
 
     static func accessibilityLabel(for symbolName: String) -> String {
         symbolName == sortOnlySymbol ? "Sort" : "Sort and Filter"
+    }
+}
+
+/// The lit end of the filter button while a list shows only downloads: the rows' own
+/// "downloaded" symbol, large enough to notice. Tapping it shows everything again.
+private struct DownloadedOnlySegment: View {
+    let tint: Color
+    let onTurnOff: () -> Void
+
+    /// Bar buttons sit in a glass capsule from iOS 26 on, so the circle follows its end.
+    /// Before that they have no shape of their own, and `Joint` draws a smaller one.
+    private static var hasGlass: Bool {
+        if #available(iOS 26.0, *) { true } else { false }
+    }
+
+    var body: some View {
+        Button(action: onTurnOff) {
+            Image(systemName: "arrow.down")
+                .font(.system(size: Self.hasGlass ? 16 : 13, weight: .bold))
+                .foregroundStyle(tint.contrastingSymbol)
+                .frame(width: Self.hasGlass ? 36 : 28, height: Self.hasGlass ? 36 : 28)
+                .background(Circle().fill(tint.gradient))
+                .padding(.leading, Self.hasGlass ? 0 : 3)
+                .frame(height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Downloaded only")
+        .accessibilityHint("Shows all songs again")
+    }
+
+    /// Ties the segment to the filter button where the system draws nothing behind them.
+    struct Joint: View {
+        let isVisible: Bool
+
+        var body: some View {
+            if isVisible, !DownloadedOnlySegment.hasGlass {
+                Capsule()
+                    .fill(Color(uiColor: .secondarySystemFill))
+                    .frame(height: 34)
+            }
+        }
     }
 }
 

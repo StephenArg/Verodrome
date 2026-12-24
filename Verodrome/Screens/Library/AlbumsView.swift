@@ -61,6 +61,7 @@ struct AlbumsView: View {
                     // Same choices as song rows, minus "Go to Album".
                     makeContextMenu: albumContextMenu(for:)
                 )
+                .reachingUnderNavigationBar()
             }
         }
         .verodromeScreenBackground()

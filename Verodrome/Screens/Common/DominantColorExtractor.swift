@@ -1,4 +1,5 @@
 import UIKit
+import VerodromeKit
 
 /// Picks the color that best represents a piece of artwork, for tinting UI behind it.
 ///
@@ -39,6 +40,15 @@ enum DominantColorExtractor {
     static func dominantComponents(of image: UIImage) async -> Components? {
         guard let cgImage = image.cgImage else { return nil }
         return await Task.detached(priority: .utility) { sample(cgImage) }.value
+    }
+
+    /// The color to draw a sound animation in over a dimmed `image`. White for a cover
+    /// that has no color.
+    static func highlight(of image: UIImage) async -> ArtworkHighlight? {
+        guard let cgImage = image.cgImage else { return nil }
+        return await Task.detached(priority: .utility) {
+            downsampledPixels(cgImage).map { ArtworkHighlight.pick(rgba: $0) ?? .white }
+        }.value
     }
 
     /// Buckets every sampled pixel by coarse RGB, then returns the mean color of the

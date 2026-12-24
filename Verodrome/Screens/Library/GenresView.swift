@@ -30,6 +30,7 @@ struct GenresView: View {
             isSectioned: model.isSectioned,
             onSelect: { item, _ in selectedId = item.id }
         )
+        .reachingUnderNavigationBar()
         .verodromeScreenBackground()
         .navigationTitle("Genres")
         .searchable(text: $searchText, prompt: "Filter genres")

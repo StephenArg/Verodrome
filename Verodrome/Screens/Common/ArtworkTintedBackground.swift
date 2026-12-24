@@ -167,19 +167,31 @@ extension Color {
     /// receiver. Artwork hues range from near-black navies to bright yellows, so
     /// a fixed label color is unreadable on one end or the other.
     var contrastingLabel: Color {
+        guard let luminance = relativeLuminance else { return .white }
+        let contrastOnWhite = 1.05 / (luminance + 0.05)
+        let contrastOnBlack = (luminance + 0.05) / 0.05
+        return contrastOnWhite >= contrastOnBlack ? .white : Color(white: 0.08)
+    }
+
+    /// For a bold symbol on the receiver: white, as on the system's own filled symbols,
+    /// down to the 3:1 that WCAG asks of graphics. Only lighter colors get a dark one.
+    var contrastingSymbol: Color {
+        guard let luminance = relativeLuminance else { return .white }
+        return 1.05 / (luminance + 0.05) >= 3 ? .white : contrastingLabel
+    }
+
+    /// WCAG relative luminance, 0...1.
+    private var relativeLuminance: CGFloat? {
         var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
         guard UIColor(self).getRed(&red, green: &green, blue: &blue, alpha: &alpha) else {
-            return .white
+            return nil
         }
 
         func linear(_ component: CGFloat) -> CGFloat {
             component <= 0.03928 ? component / 12.92 : pow((component + 0.055) / 1.055, 2.4)
         }
 
-        let luminance = 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue)
-        let contrastOnWhite = 1.05 / (luminance + 0.05)
-        let contrastOnBlack = (luminance + 0.05) / 0.05
-        return contrastOnWhite >= contrastOnBlack ? .white : Color(white: 0.08)
+        return 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue)
     }
 }
 
@@ -214,6 +226,9 @@ final class ArtworkTintResolver: ObservableObject {
     private var cache: [String: ArtworkTint] = [:]
     private var inFlight: [String: Task<ArtworkTint?, Never>] = [:]
     private let store = ArtworkTintStore.shared
+    /// By cover. Not kept on disk: only the sound animations use these, and the cover
+    /// they are read from is on screen at the time.
+    private var highlights: [String: ArtworkHighlight] = [:]
 
     /// Color for `key`, sampling `token`'s artwork when nothing is stored yet.
     /// A nil `key` falls back to keying by the artwork itself.
@@ -240,6 +255,24 @@ final class ArtworkTintResolver: ObservableObject {
         return tint
     }
 
+    /// The highlight already worked out for `token`'s cover, for a first frame in color.
+    func cachedHighlight(for token: String?) -> ArtworkHighlight? {
+        token.flatMap { highlights[$0] }
+    }
+
+    /// The color that shows best over `token`'s dimmed cover. Nil when the cover can't be
+    /// loaded.
+    func highlight(for token: String) async -> ArtworkHighlight? {
+        if let cached = highlights[token] { return cached }
+        let startedAt = revision
+        guard let image = await Self.artwork(for: token),
+              let highlight = await DominantColorExtractor.highlight(of: image)
+        else { return nil }
+        // Read from a cover that has been refreshed since: the caller asks again.
+        if revision == startedAt { highlights[token] = highlight }
+        return highlight
+    }
+
     /// Throws away the stored color for `key` so it is sampled again from whatever
     /// artwork the server serves now. The decoded cover goes with it: a cover that
     /// changed would otherwise be re-quantized from the copy already in memory.
@@ -249,6 +282,8 @@ final class ArtworkTintResolver: ObservableObject {
         inFlight[id]?.cancel()
         inFlight[id] = nil
         await store.remove(id)
+        // Songs can carry their own token for the same cover, so all of them go.
+        highlights = [:]
         if let token, !token.isEmpty {
             ArtworkImageCache.shared.remove(token: token)
         }

@@ -13,7 +13,7 @@ final class VisualizerSettingsTests: XCTestCase {
         XCTAssertEqual(VisualizerStyle.allCases.count, 5)
         XCTAssertEqual(settings.placement, .doubleTap)
         XCTAssertFalse(settings.isRevealed)
-        XCTAssertEqual(settings.colorMode, .white, "drawn as it always was until a color is asked for")
+        XCTAssertEqual(settings.colorMode, .artwork, "matches the cover until something else is asked for")
         XCTAssertNil(settings.colorHex)
         XCTAssertFalse(settings.showsInArtworkSlot)
         XCTAssertFalse(settings.takesDoubleTap)
@@ -122,7 +122,7 @@ final class VisualizerSettingsTests: XCTestCase {
     }
 
     func testEachColorChoiceSurvivesSavingAndLoading() throws {
-        XCTAssertEqual(VisualizerColorMode.allCases, [.white, .single, .blend])
+        XCTAssertEqual(VisualizerColorMode.allCases, [.artwork, .single, .blend])
         for mode in VisualizerColorMode.allCases {
             let settings = VisualizerSettings(colorMode: mode)
             let data = try JSONEncoder().encode(settings)
@@ -139,12 +139,22 @@ final class VisualizerSettingsTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(VisualizerSettings.self, from: data).colorHex, "#3366CC")
     }
 
-    func testChoicesSavedBeforeColorsLoadAsWhite() throws {
+    func testChoicesSavedBeforeColorsMatchTheArtwork() throws {
         let json = #"{"isEnabled":true,"styles":["ring"],"placement":"replaceArtwork","isRevealed":false}"#
         let settings = try JSONDecoder().decode(VisualizerSettings.self, from: Data(json.utf8))
-        XCTAssertEqual(settings.colorMode, .white)
+        XCTAssertEqual(settings.colorMode, .artwork)
         XCTAssertNil(settings.colorHex)
         XCTAssertTrue(settings.isEnabled, "and nothing else is lost")
+    }
+
+    /// White used to be the default and was saved without anyone choosing it.
+    func testTheOldWhiteDefaultBecomesTheNewOne() throws {
+        let json = ##"{"isEnabled":true,"styles":["ring"],"placement":"replaceArtwork","colorMode":"white","colorHex":"#3366CC"}"##
+        let settings = try JSONDecoder().decode(VisualizerSettings.self, from: Data(json.utf8))
+        XCTAssertEqual(settings.colorMode, .artwork)
+        XCTAssertEqual(settings.colorHex, "#3366CC", "a color picked earlier is still there for One Color")
+        XCTAssertEqual(settings.styles, [.ring])
+        XCTAssertEqual(settings.placement, .replaceArtwork)
     }
 
     func testAnAnimationFromAnotherVersionIsSkipped() throws {
@@ -160,7 +170,7 @@ final class VisualizerSettingsTests: XCTestCase {
         let settings = try JSONDecoder().decode(VisualizerSettings.self, from: Data(json.utf8))
         XCTAssertEqual(settings.styles, Set(VisualizerStyle.allCases))
         XCTAssertEqual(settings.placement, .doubleTap)
-        XCTAssertEqual(settings.colorMode, .white)
+        XCTAssertEqual(settings.colorMode, .artwork)
         XCTAssertFalse(settings.isEnabled)
 
         XCTAssertEqual(try JSONDecoder().decode(VisualizerSettings.self, from: Data("{}".utf8)), .default)

@@ -34,6 +34,7 @@ struct ArtistsView: View {
             onSelect: { item, _ in selectedId = item.id },
             makeContextMenu: artistContextMenu(for:)
         )
+        .reachingUnderNavigationBar()
         .verodromeScreenBackground()
         .navigationTitle(settings.librarySort.artistRole.screenTitle(in: roleOptions))
         .searchable(text: $searchText, prompt: "Filter artists")

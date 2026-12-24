@@ -4,6 +4,9 @@ import VerodromeKit
 struct NowPlayingSettingsView: View {
     @EnvironmentObject private var settings: SettingsStore
     @EnvironmentObject private var themeManager: ThemeManager
+    @EnvironmentObject private var nowPlaying: NowPlayingModel
+    /// Color of the cover playing now, for the animation stills.
+    @State private var coverColor: ArtworkHighlight?
 
     var body: some View {
         Form {
@@ -94,10 +97,23 @@ struct NowPlayingSettingsView: View {
         }
         .verodromePlainList()
         .navigationTitle("Now Playing")
+        .task(id: nowPlaying.currentItem?.artworkId) {
+            let token = nowPlaying.currentItem?.artworkId
+            guard let token, !token.isEmpty else {
+                coverColor = nil
+                return
+            }
+            let color = await ArtworkTintResolver.shared.highlight(for: token)
+            if !Task.isCancelled { coverColor = color }
+        }
     }
 
+    /// With nothing playing there is no cover to match, so the app's accent color stands in.
     private var visualizerPalette: VisualizerPalette {
-        VisualizerPalette(settings: settings.visualizer, accent: themeManager.accentColor)
+        let palette = VisualizerPalette(settings: settings.visualizer, accent: themeManager.accentColor)
+        guard palette.kind == .artwork else { return palette }
+        return coverColor.map(palette.matching)
+            ?? VisualizerPalette(kind: .single(VisualizerPalette.visible(themeManager.accentColor)))
     }
 
     /// The one color the animation is drawn in. Until the user picks, it is the app's
@@ -113,7 +129,10 @@ struct NowPlayingSettingsView: View {
         guard settings.visualizer.isEnabled else {
             return "Draws an animation that moves with the music in the full-screen player."
         }
-        let pick = "Each track gets one of the animations you leave selected. At least one stays selected."
+        var pick = "Each track gets one of the animations you leave selected. At least one stays selected."
+        if settings.visualizer.colorMode == .artwork {
+            pick += " Match Artwork draws it in the color from the cover that stands out most."
+        }
         switch settings.visualizer.placement {
         case .doubleTap:
             return "Double tap the artwork to switch between it and the animation. Double tapping lyrics also brings up the animation; use the lyrics button to open lyrics. \(pick)"

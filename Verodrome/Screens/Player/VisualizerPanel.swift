@@ -11,7 +11,7 @@ struct VisualizerPanel: View {
     /// False while playback is paused or the panel is covered: the drawing settles and
     /// then stops redrawing.
     var isRunning: Bool = true
-    var palette: VisualizerPalette = .white
+    var palette: VisualizerPalette = .artwork
     var cornerRadius: CGFloat = VerodromeTheme.cornerRadius
 
     /// Mixed into each track's pick so the same song isn't given the same animation on
@@ -21,22 +21,32 @@ struct VisualizerPanel: View {
     /// Long enough for the bars to fall to rest after the audio stops.
     private static let settleSeconds: Double = 1.2
 
+    /// A color that takes longer than this to arrive fades in; sooner, and it was there
+    /// all along as far as anyone can see.
+    private static let noticeableDelay: Duration = .milliseconds(150)
+
+    @ObservedObject private var resolver = ArtworkTintResolver.shared
     @State private var isSettled = false
+    @State private var coverInk: (token: String?, color: ArtworkHighlight)?
+    /// Bumped to read the cover again once the session that can load it is up.
+    @State private var coverAttempt = 0
 
     var body: some View {
         ZStack {
             backdrop
-            TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: isSettled)) { timeline in
-                // Reading the date ties this closure to the refresh; the values come
-                // from the audio clock.
-                let _ = timeline.date
-                let snapshot = VisualizerDisplay.shared.snapshot()
-                Canvas { context, size in
-                    VisualizerRenderer.draw(style, snapshot, palette: palette, in: &context, size: size)
-                }
-            }
+            VisualizerCanvas(style: style, palette: palette, coverColor: coverColor, isPaused: isSettled)
         }
         .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+        .task(id: CoverRequest(
+            token: palette.kind == .artwork ? artworkToken : nil,
+            revision: resolver.revision,
+            attempt: coverAttempt
+        )) {
+            await loadCoverColor()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .backendAuthenticated)) { _ in
+            if resolver.cachedHighlight(for: artworkToken) == nil { coverAttempt += 1 }
+        }
         .task(id: isRunning) {
             guard !isRunning else {
                 isSettled = false
@@ -49,6 +59,32 @@ struct VisualizerPanel: View {
         .accessibilityElement()
         .accessibilityLabel("Sound animation")
         .accessibilityValue(style.label)
+    }
+
+    private struct CoverRequest: Equatable {
+        let token: String?
+        let revision: Int
+        let attempt: Int
+    }
+
+    /// The cover's color. White until it is known, except between tracks, where the last
+    /// cover's color stands in rather than flashing white.
+    private var coverColor: ArtworkHighlight {
+        if let coverInk, coverInk.token == artworkToken { return coverInk.color }
+        return resolver.cachedHighlight(for: artworkToken) ?? coverInk?.color ?? .white
+    }
+
+    private func loadCoverColor() async {
+        guard palette.kind == .artwork else { return }
+        let token = artworkToken
+        let clock = ContinuousClock()
+        let asked = clock.now
+        var color = ArtworkHighlight.white
+        if let token, !token.isEmpty, let found = await resolver.highlight(for: token) { color = found }
+        // The track can change while the cover is still being read.
+        guard !Task.isCancelled else { return }
+        let isLate = asked.duration(to: clock.now) > Self.noticeableDelay
+        withAnimation(isLate ? .easeOut(duration: 0.4) : nil) { coverInk = (token, color) }
     }
 
     /// Flattened to one image so the blur is worked out once per cover, not on every
@@ -71,10 +107,39 @@ struct VisualizerPanel: View {
     }
 }
 
+/// The moving part of the panel. `Animatable`, so a change of cover color is drawn as a
+/// fade even while playback is paused and nothing else is redrawing.
+private struct VisualizerCanvas: View, Animatable {
+    let style: VisualizerStyle
+    let palette: VisualizerPalette
+    var coverColor: ArtworkHighlight
+    let isPaused: Bool
+
+    var animatableData: AnimatablePair<Double, AnimatablePair<Double, Double>> {
+        get { AnimatablePair(coverColor.red, AnimatablePair(coverColor.green, coverColor.blue)) }
+        set {
+            coverColor = ArtworkHighlight(red: newValue.first, green: newValue.second.first, blue: newValue.second.second)
+        }
+    }
+
+    var body: some View {
+        let ink = palette.matching(coverColor)
+        TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: isPaused)) { timeline in
+            // Reading the date ties this closure to the refresh; the values come from the
+            // audio clock.
+            let _ = timeline.date
+            let snapshot = VisualizerDisplay.shared.snapshot()
+            Canvas { context, size in
+                VisualizerRenderer.draw(style, snapshot, palette: ink, in: &context, size: size)
+            }
+        }
+    }
+}
+
 /// A still of a style, small, for the settings list.
 struct VisualizerStylePreview: View {
     let style: VisualizerStyle
-    var palette: VisualizerPalette = .white
+    var palette: VisualizerPalette
     var side: CGFloat = 44
 
     var body: some View {
@@ -90,18 +155,20 @@ struct VisualizerStylePreview: View {
 
 // MARK: - Colors
 
-/// What an animation is drawn in: white, one color, or a run of colors blending into
-/// one another across the drawing and slowly moving on.
+/// What an animation is drawn in: the cover's own color, one color, or a run of colors
+/// blending into one another across the drawing and slowly moving on.
 struct VisualizerPalette: Equatable {
     enum Kind: Equatable {
-        case white
+        /// Each cover's own. Whatever draws it has the cover and fills the color in, see
+        /// `matching`.
+        case artwork
         case single(Color)
         case blend
     }
 
     var kind: Kind
 
-    static let white = VisualizerPalette(kind: .white)
+    static let artwork = VisualizerPalette(kind: .artwork)
 
     /// Share of the color wheel between one end of the drawing and the other. Under
     /// half, so neighbours are always related colors rather than a full rainbow.
@@ -119,13 +186,19 @@ struct VisualizerPalette: Equatable {
     /// From the user's choices. `accent` stands in for a color they haven't picked yet.
     init(settings: VisualizerSettings, accent: Color) {
         switch settings.colorMode {
-        case .white:
-            kind = .white
+        case .artwork:
+            kind = .artwork
         case .single:
             kind = .single(Self.visible(settings.colorHex.flatMap { Color(hex: $0) } ?? accent))
         case .blend:
             kind = .blend
         }
+    }
+
+    /// This palette with `cover` filled in where it asks for the cover's color.
+    func matching(_ cover: ArtworkHighlight) -> VisualizerPalette {
+        guard kind == .artwork else { return self }
+        return VisualizerPalette(kind: .single(Color(red: cover.red, green: cover.green, blue: cover.blue)))
     }
 
     /// `color`, lifted until it shows on the panel's dark backdrop.
@@ -143,7 +216,7 @@ struct VisualizerPalette: Equatable {
     /// The color at `position` (0 at one end of the drawing, 1 at the other) at `time`.
     func color(at position: Double, time: TimeInterval) -> Color {
         switch kind {
-        case .white:
+        case .artwork:
             return .white
         case .single(let color):
             return color
@@ -185,7 +258,7 @@ enum VisualizerRenderer {
     static func draw(
         _ style: VisualizerStyle,
         _ snapshot: Snapshot,
-        palette: VisualizerPalette = .white,
+        palette: VisualizerPalette,
         in context: inout GraphicsContext,
         size: CGSize
     ) {

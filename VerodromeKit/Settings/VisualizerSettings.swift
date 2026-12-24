@@ -71,9 +71,9 @@ public enum VisualizerPlacement: String, Codable, CaseIterable, Sendable, Identi
 
 /// What the animation is drawn in.
 public enum VisualizerColorMode: String, Codable, CaseIterable, Sendable, Identifiable {
-    /// White, as it has always been.
-    case white
-    /// One color of the user's choosing.
+    /// The color from the cover that shows best on it.
+    case artwork
+    /// One color of the user's choosing, white included.
     case single
     /// Several colors running into one another across the drawing, slowly moving on.
     case blend
@@ -82,7 +82,7 @@ public enum VisualizerColorMode: String, Codable, CaseIterable, Sendable, Identi
 
     public var label: String {
         switch self {
-        case .white: "White"
+        case .artwork: "Match Artwork"
         case .single: "One Color"
         case .blend: "Blended Colors"
         }
@@ -110,7 +110,7 @@ public struct VisualizerSettings: Codable, Equatable, Sendable {
         styles: Set<VisualizerStyle> = Set(VisualizerStyle.allCases),
         placement: VisualizerPlacement = .doubleTap,
         isRevealed: Bool = false,
-        colorMode: VisualizerColorMode = .white,
+        colorMode: VisualizerColorMode = .artwork,
         colorHex: String? = nil
     ) {
         self.isEnabled = isEnabled
@@ -169,8 +169,10 @@ public struct VisualizerSettings: Codable, Equatable, Sendable {
         let placementName = try c.decodeIfPresent(String.self, forKey: .placement)
         placement = placementName.flatMap(VisualizerPlacement.init(rawValue:)) ?? .doubleTap
         isRevealed = try c.decodeIfPresent(Bool.self, forKey: .isRevealed) ?? false
+        // Up to build 21 the default was a "white" choice, saved whether or not the user
+        // had picked it. It is gone, and lands on today's default like any unknown name.
         let colorModeName = try c.decodeIfPresent(String.self, forKey: .colorMode)
-        colorMode = colorModeName.flatMap(VisualizerColorMode.init(rawValue:)) ?? .white
+        colorMode = colorModeName.flatMap(VisualizerColorMode.init(rawValue:)) ?? .artwork
         colorHex = try c.decodeIfPresent(String.self, forKey: .colorHex)
     }
 

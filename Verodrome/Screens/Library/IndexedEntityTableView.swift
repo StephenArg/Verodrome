@@ -118,6 +118,16 @@ struct LibraryRowSnapshot: LibraryRow {
     }
 }
 
+extension IndexedEntityTableView {
+    /// For a list that fills a screen with a large title. SwiftUI sits UIKit views below
+    /// the navigation bar, but while a screen slides in, iOS draws the large title inside
+    /// the list. In a list that starts below the bar the title is cut off, and only shows
+    /// up once the slide is over. The table insets its own rows by the bar's height.
+    func reachingUnderNavigationBar() -> some View {
+        ignoresSafeArea(.container, edges: .top)
+    }
+}
+
 /// Fast alphabet-indexed list backed by UITableView. Handles 10k+ rows.
 /// Rows cannot host `NavigationLink`; use `onSelect` and drive navigation from SwiftUI
 /// via `navigationDestination(item:)`.
@@ -146,8 +156,9 @@ struct IndexedEntityTableView<Item: LibraryRow>: UIViewControllerRepresentable {
     /// Scrolls away above the first row, so chrome that belongs to the list can leave
     /// with the large title instead of holding height on a screen full of rows.
     var header: AnyView?
-    /// Distance scrolled past the top of the content, safe-area inset already removed.
-    var onScroll: ((CGFloat) -> Void)?
+    /// Called when the list has finished coming on screen. SwiftUI's `onAppear` runs
+    /// before that, while the push is still being set up.
+    var onDidAppear: (() -> Void)?
 
     init(
         sections: [LibraryRowSection<Item>],
@@ -160,7 +171,7 @@ struct IndexedEntityTableView<Item: LibraryRow>: UIViewControllerRepresentable {
         makeContextMenu: ((Item) -> UIMenu?)? = nil,
         onMoveFavorite: ((_ from: IndexPath, _ to: IndexPath) -> Void)? = nil,
         header: AnyView? = nil,
-        onScroll: ((CGFloat) -> Void)? = nil
+        onDidAppear: (() -> Void)? = nil
     ) {
         self.sections = sections
         self.playingId = playingId
@@ -172,7 +183,7 @@ struct IndexedEntityTableView<Item: LibraryRow>: UIViewControllerRepresentable {
         self.makeContextMenu = makeContextMenu
         self.onMoveFavorite = onMoveFavorite
         self.header = header
-        self.onScroll = onScroll
+        self.onDidAppear = onDidAppear
     }
 
     func makeUIViewController(context: Context) -> IndexedEntityTableController<Item> {
@@ -180,7 +191,7 @@ struct IndexedEntityTableView<Item: LibraryRow>: UIViewControllerRepresentable {
         controller.onSelect = onSelect
         controller.makeContextMenu = makeContextMenu
         controller.onMoveFavorite = onMoveFavorite
-        controller.onScroll = onScroll
+        controller.onDidAppear = onDidAppear
         return controller
     }
 
@@ -188,7 +199,7 @@ struct IndexedEntityTableView<Item: LibraryRow>: UIViewControllerRepresentable {
         controller.onSelect = onSelect
         controller.makeContextMenu = makeContextMenu
         controller.onMoveFavorite = onMoveFavorite
-        controller.onScroll = onScroll
+        controller.onDidAppear = onDidAppear
         controller.downloadRevision = downloadRevision
         // Concrete UIColor + generation from ThemeManager — never derive accent from
         // `Color.hexString` (unstable for dynamic colors) or `ThemeManager.shared?`
@@ -214,7 +225,7 @@ final class IndexedEntityTableController<Item: LibraryRow>: UIViewController, UI
         // iPhone tables don't start drags unless asked to.
         didSet { tableView.dragInteractionEnabled = onMoveFavorite != nil }
     }
-    var onScroll: ((CGFloat) -> Void)?
+    var onDidAppear: (() -> Void)?
     var downloadRevision = 0
     /// Bumps when `ThemeManager.accentGeneration` changes.
     var accentRevision = 0
@@ -234,6 +245,8 @@ final class IndexedEntityTableController<Item: LibraryRow>: UIViewController, UI
     private var prefetchTasks: [IndexPath: Task<Void, Never>] = [:]
     private var headerHost: UIHostingController<AnyView>?
     private var headerWidth: CGFloat = 0
+    /// The screen in the navigation stack that was told to follow this table.
+    private weak var followingScreen: UIViewController?
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -269,6 +282,41 @@ final class IndexedEntityTableController<Item: LibraryRow>: UIViewController, UI
 
     deinit {
         NotificationCenter.default.removeObserver(self)
+    }
+
+    override func viewIsAppearing(_ animated: Bool) {
+        super.viewIsAppearing(animated)
+        letNavigationBarFollowTable()
+    }
+
+    override func didMove(toParent parent: UIViewController?) {
+        super.didMove(toParent: parent)
+        // Gone while its screen stays, as when Albums switches to a grid: the bar has to
+        // go back to looking for whatever scrolls there now.
+        if parent == nil, let screen = followingScreen {
+            if screen.contentScrollView(for: .top) === tableView {
+                screen.setContentScrollView(nil, for: .top)
+            }
+            followingScreen = nil
+        }
+    }
+
+    /// Large titles move into the bar as the list under them scrolls. The bar searches the
+    /// screen for that list by itself, and a table wrapped in SwiftUI is easy to miss, so
+    /// name it.
+    private func letNavigationBarFollowTable() {
+        var screen: UIViewController = self
+        while let parent = screen.parent, !(parent is UINavigationController) {
+            screen = parent
+        }
+        guard screen.parent is UINavigationController else { return }
+        screen.setContentScrollView(tableView, for: .top)
+        followingScreen = screen
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        onDidAppear?()
     }
 
     override func viewDidLayoutSubviews() {
@@ -322,10 +370,6 @@ final class IndexedEntityTableController<Item: LibraryRow>: UIViewController, UI
         headerView.frame = CGRect(x: 0, y: 0, width: width, height: height)
         // Reassigning is what makes the table adopt the new header height.
         tableView.tableHeaderView = headerView
-    }
-
-    func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        onScroll?(scrollView.contentOffset.y + scrollView.adjustedContentInset.top)
     }
 
     /// Rows that asked for art before cold-launch login finished never get `willDisplay` again.

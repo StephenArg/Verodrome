@@ -14,7 +14,7 @@ struct ArtworkVisualizer: Equatable {
     var styles: Set<VisualizerStyle>
     /// False while playback is paused or lyrics cover the artwork.
     var isRunning: Bool
-    var palette: VisualizerPalette = .white
+    var palette: VisualizerPalette = .artwork
 }
 
 struct LargeArtworkView: View {

@@ -7,6 +7,11 @@ import SwiftUI
 /// the table's scrollable header, where SwiftUI environment objects don't reach.
 struct LibraryShuffleCountBar: View {
     let countText: String
+    /// The rows are only the downloaded ones: says so, next to the download arrow, so a
+    /// short list explains itself.
+    var isDownloadedOnly = false
+    /// For the arrow. Passed in because the app's accent doesn't reach a hosted view.
+    var tint: Color = .accentColor
     /// Soft-focus the tally while a head page / sync still owns an incomplete number.
     var isCountProvisional = false
     var isShuffleBusy = false
@@ -20,12 +25,14 @@ struct LibraryShuffleCountBar: View {
         noun: String,
         secondaryCount: Int? = nil,
         secondaryNoun: String? = nil,
+        isDownloadedOnly: Bool = false,
+        tint: Color = .accentColor,
         isCountProvisional: Bool = false,
         isShuffleBusy: Bool = false,
         isShuffleDisabled: Bool = false,
         onShuffle: @escaping () -> Void
     ) {
-        var parts = [(count, noun)]
+        var parts = [(count, isDownloadedOnly ? "downloaded \(noun)" : noun)]
         if let secondaryCount, let secondaryNoun {
             parts.append((secondaryCount, secondaryNoun))
         }
@@ -36,6 +43,8 @@ struct LibraryShuffleCountBar: View {
             isShuffleDisabled: isShuffleDisabled,
             onShuffle: onShuffle
         )
+        self.isDownloadedOnly = isDownloadedOnly
+        self.tint = tint
     }
 
     /// e.g. `[(12, "Artist"), (40, "Album"), (900, "Song")]` → "12 Artists · 40 Albums · 900 Songs".
@@ -71,13 +80,21 @@ struct LibraryShuffleCountBar: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Text(countText)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .blur(radius: isCountProvisional ? 5 : 0)
-                .opacity(isCountProvisional ? 0.85 : 1)
-                .animation(.easeOut(duration: 0.25), value: isCountProvisional)
-                .accessibilityLabel(isCountProvisional ? "Counting library" : countText)
+            HStack(spacing: 5) {
+                if isDownloadedOnly {
+                    Image(systemName: "arrow.down.circle.fill")
+                        .foregroundStyle(tint)
+                        .accessibilityHidden(true)
+                }
+                Text(countText)
+                    .foregroundStyle(.secondary)
+            }
+            .font(.subheadline)
+            .blur(radius: isCountProvisional ? 5 : 0)
+            .opacity(isCountProvisional ? 0.85 : 1)
+            .animation(.easeOut(duration: 0.25), value: isCountProvisional)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(isCountProvisional ? "Counting library" : countText)
 
             Spacer(minLength: 0)
 

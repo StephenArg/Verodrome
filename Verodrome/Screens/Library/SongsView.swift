@@ -5,12 +5,14 @@ import VerodromeKit
 
 struct SongsView: View {
     @EnvironmentObject private var settings: SettingsStore
+    @EnvironmentObject private var themeManager: ThemeManager
     @EnvironmentObject private var nowPlaying: NowPlayingModel
     @EnvironmentObject private var player: PlayerViewModel
     @EnvironmentObject private var librarySync: LibrarySyncCoordinator
     @EnvironmentObject private var shuffle: ShuffleAllCoordinator
     @EnvironmentObject private var router: AppRouter
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @ObservedObject private var downloadCenter = DownloadCenter.shared
 
     @State private var searchText = ""
@@ -18,7 +20,8 @@ struct SongsView: View {
     @State private var selectedAlbumId: String?
     @State private var selectedArtistId: String?
     @State private var playlistTarget: Song?
-    @State private var isScrolledDown = false
+    /// Set once the screen is up, which lets the filter field leave on scroll.
+    @State private var isFilterFree = false
     @State private var model = LibraryListModel<LibrarySongRowSnapshot>(cacheKey: "songs") { request in
         await SongsView.fetchPage(request)
     }
@@ -27,46 +30,52 @@ struct SongsView: View {
     private var downloadedOnly: Bool { settings.songsDownloadedOnly }
     private var hideExplicit: Bool { settings.hideExplicitSongs }
 
-    /// The filter stays put while it's holding a query — hiding it would leave the
-    /// missing rows unexplained — and otherwise leaves with the large title on scroll.
-    private var showsFilterBar: Bool { !isScrolledDown || !searchText.isEmpty }
+    /// Under the title on a narrow screen. A field that is always out never leaves, and one
+    /// that may leave starts out hidden: opening with the first and moving on to the second
+    /// shows the filter from the start and still lets it go with the large title.
+    ///
+    /// A wide screen has room for it in the toolbar, where the other lists have theirs.
+    private var filterPlacement: SearchFieldPlacement {
+        guard horizontalSizeClass != .regular else { return .automatic }
+        return .navigationBarDrawer(displayMode: isFilterFree ? .automatic : .always)
+    }
 
     var body: some View {
-        VStack(spacing: 0) {
-            if showsFilterBar {
-                LibraryFilterBar(prompt: "Filter songs", text: $searchText)
-                    .transition(.move(edge: .top).combined(with: .opacity))
-            }
-            IndexedEntityTableView(
-                sections: model.sections,
-                playingId: nowPlaying.currentItem?.playableId,
-                isPartial: model.isPartial,
-                isSectioned: model.isSectioned,
-                placeholderIndexTitles: sort.isAlphabetical
-                    ? AlphabetSectioning.sectionOrder(for: sort)
-                    : [],
-                onSelect: play,
-                // Same actions as the queue row ellipsis menu.
-                makeContextMenu: songContextMenu(for:),
-                header: AnyView(
-                    LibraryShuffleCountBar(
-                        count: model.rowCount,
-                        noun: "song",
-                        // Head page reports only its own row count until the full fetch lands.
-                        isCountProvisional: model.isPartial,
-                        isShuffleBusy: shuffle.isStarting,
-                        // Downloaded-only has a local walk of its own; a typed filter is
-                        // still a selection no random source can reproduce.
-                        isShuffleDisabled: !searchText.isEmpty,
-                        onShuffle: shuffleAll
-                    )
-                ),
-                onScroll: handleScroll
-            )
-        }
-        .animation(.easeOut(duration: 0.2), value: showsFilterBar)
+        // The table has to be the screen's own content, with nothing stacked above it:
+        // the navigation bar only follows a list that reaches up to it, and without one
+        // to follow the large title never moves into the bar.
+        IndexedEntityTableView(
+            sections: model.sections,
+            playingId: nowPlaying.currentItem?.playableId,
+            isPartial: model.isPartial,
+            isSectioned: model.isSectioned,
+            placeholderIndexTitles: sort.isAlphabetical
+                ? AlphabetSectioning.sectionOrder(for: sort)
+                : [],
+            onSelect: play,
+            // Same actions as the queue row ellipsis menu.
+            makeContextMenu: songContextMenu(for:),
+            header: AnyView(
+                LibraryShuffleCountBar(
+                    count: model.rowCount,
+                    noun: "song",
+                    isDownloadedOnly: downloadedOnly,
+                    tint: themeManager.accentColor,
+                    // Head page reports only its own row count until the full fetch lands.
+                    isCountProvisional: model.isPartial,
+                    isShuffleBusy: shuffle.isStarting,
+                    // Downloaded-only has a local walk of its own; a typed filter is
+                    // still a selection no random source can reproduce.
+                    isShuffleDisabled: !searchText.isEmpty,
+                    onShuffle: shuffleAll
+                )
+            ),
+            onDidAppear: { isFilterFree = true }
+        )
+        .reachingUnderNavigationBar()
         .verodromeScreenBackground()
         .navigationTitle("Songs")
+        .searchable(text: $searchText, placement: filterPlacement, prompt: "Filter songs")
         .navigationDestination(item: $selectedAlbumId) { AlbumDetailView(albumID: $0) }
         .navigationDestination(item: $selectedArtistId) { ArtistDetailView(artistID: $0) }
         .sheet(item: $playlistTarget) { song in
@@ -212,15 +221,6 @@ struct SongsView: View {
         case .failed: return "exclamationmark.circle"
         case .none, .waiting, .partial, .cached: return "arrow.down.circle"
         }
-    }
-
-    /// Hiding the filter grows the table and shifts its content, which reads back here as
-    /// another scroll. Showing and hiding therefore use marks far enough apart that the
-    /// shift can't immediately flip the state again.
-    private func handleScroll(_ offset: CGFloat) {
-        let shouldHide = isScrolledDown ? offset > 8 : offset > 40
-        guard shouldHide != isScrolledDown else { return }
-        isScrolledDown = shouldHide
     }
 
     private func shuffleAll() {
