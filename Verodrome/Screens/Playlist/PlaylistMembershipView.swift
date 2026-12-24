@@ -48,12 +48,20 @@ struct PlaylistMembershipView: View {
         NavigationStack {
             List {
                 Section {
-                    Button {
-                        newPlaylistName = ""
-                        isCreating = true
-                    } label: {
-                        Label("New Playlist", systemImage: "plus")
-                            .font(.body)
+                    if settings.combinesFavoriteAndPlaylists {
+                        // Each on a shape of its own, with the row's card taken away: on
+                        // one card the two read as a single control.
+                        HStack(spacing: 12) {
+                            newPlaylistCapsule
+                            favoriteButton
+                        }
+                        // Without a style of their own, a tap anywhere in the row
+                        // presses both.
+                        .buttonStyle(.borderless)
+                        .listRowInsets(EdgeInsets())
+                        .listRowBackground(Color.clear)
+                    } else {
+                        Button(action: startNewPlaylist) { newPlaylistLabel }
                     }
                 }
 
@@ -92,6 +100,52 @@ struct PlaylistMembershipView: View {
     }
 
     // MARK: - Rows
+
+    /// Height of the New Playlist capsule and the heart's circle, about that of a plain row.
+    /// The row clips at the circle's edge, so this also has to hold the spray the heart
+    /// throws out, which grows with its font size.
+    private static let topButtonHeight: CGFloat = 52
+
+    private var newPlaylistLabel: some View {
+        Label("New Playlist", systemImage: "plus")
+            .font(.body)
+    }
+
+    private var newPlaylistCapsule: some View {
+        Button(action: startNewPlaylist) {
+            newPlaylistLabel
+                .padding(.horizontal, 20)
+                .frame(maxWidth: .infinity, minHeight: Self.topButtonHeight, alignment: .leading)
+                .background(Capsule().fill(Color(uiColor: .tertiarySystemFill)))
+                .contentShape(Capsule())
+        }
+    }
+
+    /// The song's heart, for when the players have given its place to the button that opens
+    /// this sheet.
+    private var favoriteButton: some View {
+        Button {
+            Task { await ActionToast.toggleFavorite(song: song) }
+        } label: {
+            FavoriteHeartIcon(
+                isFavorite: song.isFavorite,
+                itemID: song.remoteId,
+                font: .system(size: 18, weight: .medium),
+                onColor: themeManager.accentColor,
+                offColor: .secondary
+            )
+            .frame(width: Self.topButtonHeight, height: Self.topButtonHeight)
+            .background {
+                Circle().fill(
+                    song.isFavorite
+                        ? themeManager.accentColor.opacity(0.18)
+                        : Color(uiColor: .tertiarySystemFill)
+                )
+            }
+            .contentShape(Circle())
+        }
+        .accessibilityLabel(song.isFavorite ? "Remove from Favorites" : "Add to Favorites")
+    }
 
     @ViewBuilder
     private func row(for playlist: Playlist) -> some View {
@@ -134,6 +188,11 @@ struct PlaylistMembershipView: View {
     }
 
     // MARK: - Actions
+
+    private func startNewPlaylist() {
+        newPlaylistName = ""
+        isCreating = true
+    }
 
     private func toggle(_ playlist: Playlist) async {
         let playlistId = playlist.remoteId

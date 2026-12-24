@@ -52,6 +52,9 @@ public final class SettingsStore: ObservableObject {
     @Published public var hideExplicitSongs: Bool = false
     /// Marks matching words in on-screen lyrics. Off by default.
     @Published public var highlightExplicitLyrics: Bool = false
+    /// One button in the players for favorites and playlists: a plus that makes the song a
+    /// favorite, then a check that opens the playlist sheet.
+    @Published public var combinesFavoriteAndPlaylists: Bool = false
     /// Hold skip jumps by `miniSkipInterval` instead of changing playback speed.
     @Published public var miniSkipEnabled: Bool = true
     @Published public var miniSkipInterval: MiniSkipInterval = .default
@@ -116,6 +119,7 @@ public final class SettingsStore: ObservableObject {
         var explicitWordListChangedAt: Date?
         var hideExplicitSongs: Bool
         var highlightExplicitLyrics: Bool
+        var combinesFavoriteAndPlaylists: Bool
         var miniSkipEnabled: Bool
         var miniSkipInterval: MiniSkipInterval
         var carPlayMiniSkipEnabled: Bool
@@ -174,6 +178,7 @@ public final class SettingsStore: ObservableObject {
             explicitWordListChangedAt: Date?,
             hideExplicitSongs: Bool,
             highlightExplicitLyrics: Bool,
+            combinesFavoriteAndPlaylists: Bool,
             miniSkipEnabled: Bool,
             miniSkipInterval: MiniSkipInterval,
             carPlayMiniSkipEnabled: Bool,
@@ -231,6 +236,7 @@ public final class SettingsStore: ObservableObject {
             self.explicitWordListChangedAt = explicitWordListChangedAt
             self.hideExplicitSongs = hideExplicitSongs
             self.highlightExplicitLyrics = highlightExplicitLyrics
+            self.combinesFavoriteAndPlaylists = combinesFavoriteAndPlaylists
             self.miniSkipEnabled = miniSkipEnabled
             self.miniSkipInterval = miniSkipInterval
             self.carPlayMiniSkipEnabled = carPlayMiniSkipEnabled
@@ -290,6 +296,7 @@ public final class SettingsStore: ObservableObject {
             case explicitWordListChangedAt
             case hideExplicitSongs
             case highlightExplicitLyrics
+            case combinesFavoriteAndPlaylists
             case miniSkipEnabled
             case miniSkipInterval
             case carPlayMiniSkipEnabled
@@ -355,6 +362,7 @@ public final class SettingsStore: ObservableObject {
             explicitWordListChangedAt = try c.decodeIfPresent(Date.self, forKey: .explicitWordListChangedAt)
             hideExplicitSongs = try c.decodeIfPresent(Bool.self, forKey: .hideExplicitSongs) ?? false
             highlightExplicitLyrics = try c.decodeIfPresent(Bool.self, forKey: .highlightExplicitLyrics) ?? false
+            combinesFavoriteAndPlaylists = try c.decodeIfPresent(Bool.self, forKey: .combinesFavoriteAndPlaylists) ?? false
             miniSkipEnabled = try c.decodeIfPresent(Bool.self, forKey: .miniSkipEnabled) ?? true
             miniSkipInterval = try c.decodeIfPresent(MiniSkipInterval.self, forKey: .miniSkipInterval) ?? .default
             carPlayMiniSkipEnabled = try c.decodeIfPresent(Bool.self, forKey: .carPlayMiniSkipEnabled) ?? false
@@ -437,6 +445,7 @@ public final class SettingsStore: ObservableObject {
             try c.encodeIfPresent(explicitWordListChangedAt, forKey: .explicitWordListChangedAt)
             try c.encode(hideExplicitSongs, forKey: .hideExplicitSongs)
             try c.encode(highlightExplicitLyrics, forKey: .highlightExplicitLyrics)
+            try c.encode(combinesFavoriteAndPlaylists, forKey: .combinesFavoriteAndPlaylists)
             try c.encode(miniSkipEnabled, forKey: .miniSkipEnabled)
             try c.encode(miniSkipInterval, forKey: .miniSkipInterval)
             try c.encode(carPlayMiniSkipEnabled, forKey: .carPlayMiniSkipEnabled)
@@ -524,6 +533,7 @@ public final class SettingsStore: ObservableObject {
             explicitWordListChangedAt: explicitWordListChangedAt,
             hideExplicitSongs: hideExplicitSongs,
             highlightExplicitLyrics: highlightExplicitLyrics,
+            combinesFavoriteAndPlaylists: combinesFavoriteAndPlaylists,
             miniSkipEnabled: miniSkipEnabled,
             miniSkipInterval: miniSkipInterval,
             carPlayMiniSkipEnabled: carPlayMiniSkipEnabled,
@@ -744,6 +754,7 @@ public final class SettingsStore: ObservableObject {
             explicitWordListChangedAt = snapshot.explicitWordListChangedAt
             hideExplicitSongs = snapshot.hideExplicitSongs
             highlightExplicitLyrics = snapshot.highlightExplicitLyrics
+            combinesFavoriteAndPlaylists = snapshot.combinesFavoriteAndPlaylists
             miniSkipEnabled = snapshot.miniSkipEnabled
             miniSkipInterval = snapshot.miniSkipInterval
             carPlayMiniSkipEnabled = snapshot.carPlayMiniSkipEnabled

@@ -86,6 +86,13 @@ enum ActionToast {
         try? await LibraryActions.shared.toggleFavorite(song: song)
         songLiked(liking)
     }
+
+    /// Makes the song a favorite and confirms with Liked. Unlike a toggle, a second tap that
+    /// lands before the button has changed doesn't take it back.
+    static func addFavorite(song: Song) async {
+        guard !song.isFavorite else { return }
+        await toggleFavorite(song: song)
+    }
 }
 
 @MainActor

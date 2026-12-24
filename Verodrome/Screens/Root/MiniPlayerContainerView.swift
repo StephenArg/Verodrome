@@ -85,10 +85,27 @@ struct MiniPlayerBar: View {
 
             // Radio and podcasts have no playlists to go in, so they get no button.
             if item.kind == .song, !item.isLiveStream {
-                MiniPlayerPlaylistButton(songId: item.playableId) {
-                    // Looked up again rather than read from `song`, which still holds
-                    // the last track for a moment after a skip.
-                    playlistSheetSong = resolveSong(for: item)
+                Group {
+                    // Both look the song up again rather than read `song`, which still
+                    // holds the last track for a moment after a skip.
+                    if settings.combinesFavoriteAndPlaylists {
+                        SaveSongButton(
+                            song: song,
+                            font: .title3.weight(.medium),
+                            onColor: .white,
+                            offColor: .white,
+                            size: CGSize(width: 40, height: 44),
+                            onFavorite: {
+                                guard let song = resolveSong(for: item) else { return }
+                                Task { await ActionToast.addFavorite(song: song) }
+                            },
+                            onOpenPlaylists: { playlistSheetSong = resolveSong(for: item) }
+                        )
+                    } else {
+                        MiniPlayerPlaylistButton(songId: item.playableId) {
+                            playlistSheetSong = resolveSong(for: item)
+                        }
+                    }
                 }
                 // A song the library doesn't hold can't be added to anything.
                 .disabled(song == nil)

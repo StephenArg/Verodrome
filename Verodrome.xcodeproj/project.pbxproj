@@ -304,6 +304,7 @@
 		CA5828F543CCB1052188C482 /* ArtworkSwipeCommit.swift in Sources */ = {isa = PBXBuildFile; fileRef = 31A17CD8A1112121755AE5FA /* ArtworkSwipeCommit.swift */; };
 		CCFF415B78834692E7F51AF1 /* AppIconSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 98292CADCB1DD020C80DAF8A /* AppIconSettingsView.swift */; };
 		CDAAEE7A9E476F6614A68815 /* SeekableTimeSlider.swift in Sources */ = {isa = PBXBuildFile; fileRef = A02DAC4A14A522E68274FFE1 /* SeekableTimeSlider.swift */; };
+		B3D1E7A4C9F2460588AE6102 /* SaveSongButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = B3D1E7A4C9F2460588AE6101 /* SaveSongButton.swift */; };
 		CE3D21C0F0175C5565AC9DFF /* SyncedLyricsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2878D369D88E01445397D431 /* SyncedLyricsView.swift */; };
 		D059C5C649074E1B849CC2D1 /* subsonic_artists.xml in Resources */ = {isa = PBXBuildFile; fileRef = 18180AB9B7A63810632FED77 /* subsonic_artists.xml */; };
 		D11EFD6821F93223F4A65730 /* CarPlaySettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5ADB01E5F717A2DB6DD0D01 /* CarPlaySettingsView.swift */; };
@@ -528,6 +529,7 @@
 		28238A9C04D318B6BFCBEE8E /* EqualizerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EqualizerView.swift; sourceTree = "<group>"; };
 		283FFF375410585FF3A3206C /* NavidromeNativeApi.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NavidromeNativeApi.swift; sourceTree = "<group>"; };
 		28714480C08DB8F96D1EC0FA /* NavidromeCanonicalIDTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NavidromeCanonicalIDTests.swift; sourceTree = "<group>"; };
+		B3D1E7A4C9F2460588AE6101 /* SaveSongButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SaveSongButton.swift; sourceTree = "<group>"; };
 		2878D369D88E01445397D431 /* SyncedLyricsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyncedLyricsView.swift; sourceTree = "<group>"; };
 		28A6DE6C2987C4DC089C2CD9 /* LibraryRepository+Ingest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "LibraryRepository+Ingest.swift"; sourceTree = "<group>"; };
 		296CA6B47128A5E820D7F5BA /* QueueView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QueueView.swift; sourceTree = "<group>"; };
@@ -881,6 +883,7 @@
 				3474CBBC1ED6052E1BF9FF23 /* PopupPlayerView.swift */,
 				334168DD23538D42EAABB021 /* QueueRowMenu.swift */,
 				296CA6B47128A5E820D7F5BA /* QueueView.swift */,
+				B3D1E7A4C9F2460588AE6101 /* SaveSongButton.swift */,
 				2878D369D88E01445397D431 /* SyncedLyricsView.swift */,
 			);
 			path = Player;
@@ -2169,6 +2172,7 @@
 				169DEC4150F155EC35B467CF /* SongsView.swift in Sources */,
 				291956BA0A63A2BDC86DAC5E /* StorageSettingsView.swift in Sources */,
 				24B90A5CC89333B22B2601CA /* SyncView.swift in Sources */,
+				B3D1E7A4C9F2460588AE6102 /* SaveSongButton.swift in Sources */,
 				CE3D21C0F0175C5565AC9DFF /* SyncedLyricsView.swift in Sources */,
 				81424B133D9A680637B3DB5C /* TabBarEditorView.swift in Sources */,
 				1278D00076764045C69DA07A /* Theme.swift in Sources */,

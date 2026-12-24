@@ -668,7 +668,7 @@ struct PopupPlayerView: View {
                 }
             }
 
-            if let deadline = player.sleepTimerDeadline {
+            if let deadline = player.sleepTimerDeadline, !settings.combinesFavoriteAndPlaylists {
                 SleepTimerChip(
                     deadline: deadline,
                     accentColor: themeManager.accentColor,
@@ -690,8 +690,20 @@ struct PopupPlayerView: View {
                     .frame(width: icon, height: icon)
             }
 
-            PlayerPlaylistButton(songId: currentSong?.remoteId, iconSize: icon) {
-                bottomPanel = .addToPlaylist
+            // Combined, adding to a playlist moves up to the heart's place, and the sleep
+            // timer gets this one.
+            if settings.combinesFavoriteAndPlaylists {
+                SleepTimerButton(
+                    deadline: player.sleepTimerDeadline,
+                    accentColor: themeManager.accentColor,
+                    iconSize: icon,
+                    onStart: { player.startSleepTimer(hours: $0, minutes: $1) },
+                    onCancel: { player.cancelSleepTimer() }
+                )
+            } else {
+                PlayerPlaylistButton(songId: currentSong?.remoteId, iconSize: icon) {
+                    bottomPanel = .addToPlaylist
+                }
             }
 
             Button {
@@ -704,13 +716,28 @@ struct PopupPlayerView: View {
             }
         }
         .buttonStyle(.plain)
+        // Share makes room for the sleep timer button's countdown.
+        .animation(
+            .snappy,
+            value: settings.combinesFavoriteAndPlaylists && player.sleepTimerDeadline != nil
+        )
     }
 
     // MARK: - Favorite
 
     @ViewBuilder
     private var favoriteButton: some View {
-        if let song = currentSong {
+        if let song = currentSong, settings.combinesFavoriteAndPlaylists {
+            SaveSongButton(
+                song: song,
+                font: .system(size: 24),
+                onColor: themeManager.accentColor,
+                offColor: .primary,
+                size: CGSize(width: 36, height: 36),
+                onFavorite: { Task { await ActionToast.addFavorite(song: song) } },
+                onOpenPlaylists: { bottomPanel = .addToPlaylist }
+            )
+        } else if let song = currentSong {
             Button {
                 Task { await ActionToast.toggleFavorite(song: song) }
             } label: {
@@ -1720,8 +1747,6 @@ private struct SleepTimerPanel: View {
 }
 
 /// Live countdown chip shown in the bottom bar's center while a sleep timer is active.
-/// Ticks locally via `TimelineView` so the rest of the player is not redrawn each second.
-/// Shows `H:MM` while an hour or more remains (no seconds), then `M:SS`.
 private struct SleepTimerChip: View {
     let deadline: Date
     var accentColor: Color
@@ -1737,38 +1762,69 @@ private struct SleepTimerChip: View {
             HStack(spacing: 4) {
                 Image(systemName: "moon.zzz.fill")
                     .font(.system(size: 14, weight: .semibold))
-                TimelineView(.periodic(from: .now, by: 1)) { context in
-                    Text(Self.countdownLabel(until: deadline, at: context.date))
-                        .font(.caption.weight(.semibold))
-                        .monospacedDigit()
-                        .lineLimit(1)
-                }
+                SleepTimerCountdown(deadline: deadline)
             }
             .frame(maxWidth: .infinity)
             .foregroundStyle(accentColor)
             .contentShape(Rectangle())
             .accessibilityLabel("Sleep timer")
         }
-        .popover(isPresented: $showPanel, arrowEdge: .bottom) {
-            SleepTimerPanel(
-                deadline: deadline,
-                onStart: { hours, minutes in
-                    showPanel = false
-                    onStart(hours, minutes)
-                },
-                onCancel: {
-                    showPanel = false
-                    onCancel()
+        .sleepTimerPopover(isPresented: $showPanel, deadline: deadline, onStart: onStart, onCancel: onCancel)
+    }
+}
+
+/// Sleep timer icon in the bottom bar, there whether or not a timer is running. A running one
+/// lights it up and puts the countdown beside it, in place of `SleepTimerChip`.
+private struct SleepTimerButton: View {
+    let deadline: Date?
+    var accentColor: Color
+    let iconSize: CGFloat
+    var onStart: (Int, Int) -> Void
+    var onCancel: () -> Void
+
+    @State private var showPanel = false
+    @Environment(\.playerChrome) private var chrome
+
+    var body: some View {
+        Button {
+            showPanel = true
+        } label: {
+            HStack(spacing: 4) {
+                // Ahead of the moon, so it opens toward the middle of the bar and the moon
+                // stays put.
+                if let deadline {
+                    SleepTimerCountdown(deadline: deadline)
+                        .fixedSize()
+                        .transition(.opacity)
                 }
-            )
-            .padding(.vertical, 10)
-            .padding(.horizontal, 4)
-            .presentationCompactAdaptation(.popover)
+                Image(systemName: deadline == nil ? "moon.zzz" : "moon.zzz.fill")
+                    .font(chrome.bottomIconFont)
+                    .contentTransition(.symbolEffect(.replace))
+                    .frame(width: iconSize, height: iconSize)
+            }
+            .foregroundStyle(deadline == nil ? Color.primary : accentColor)
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel("Sleep Timer")
+        .sleepTimerPopover(isPresented: $showPanel, deadline: deadline, onStart: onStart, onCancel: onCancel)
+    }
+}
+
+/// Time left on a sleep timer: `H:MM` while an hour or more remains (no seconds), then `M:SS`.
+/// Ticks locally via `TimelineView` so the rest of the player is not redrawn each second.
+private struct SleepTimerCountdown: View {
+    let deadline: Date
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            Text(Self.label(until: deadline, at: context.date))
+                .font(.caption.weight(.semibold))
+                .monospacedDigit()
+                .lineLimit(1)
         }
     }
 
-    /// `H:MM` while ≥ 1 hour remains; `M:SS` once under an hour.
-    private static func countdownLabel(until deadline: Date, at now: Date) -> String {
+    private static func label(until deadline: Date, at now: Date) -> String {
         let total = max(0, Int(deadline.timeIntervalSince(now).rounded(.down)))
         let hours = total / 3600
         let minutes = (total % 3600) / 60
@@ -1777,6 +1833,33 @@ private struct SleepTimerChip: View {
             return String(format: "%d:%02d", hours, minutes)
         }
         return String(format: "%d:%02d", minutes, seconds)
+    }
+}
+
+private extension View {
+    /// The timer wheels in a popover over the control that opened them.
+    func sleepTimerPopover(
+        isPresented: Binding<Bool>,
+        deadline: Date?,
+        onStart: @escaping (Int, Int) -> Void,
+        onCancel: @escaping () -> Void
+    ) -> some View {
+        popover(isPresented: isPresented, arrowEdge: .bottom) {
+            SleepTimerPanel(
+                deadline: deadline,
+                onStart: { hours, minutes in
+                    isPresented.wrappedValue = false
+                    onStart(hours, minutes)
+                },
+                onCancel: {
+                    isPresented.wrappedValue = false
+                    onCancel()
+                }
+            )
+            .padding(.vertical, 10)
+            .padding(.horizontal, 4)
+            .presentationCompactAdaptation(.popover)
+        }
     }
 }
 

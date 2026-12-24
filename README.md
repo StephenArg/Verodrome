@@ -44,6 +44,7 @@ Verodrome is a native iPhone, iPad and CarPlay music player for your self-hosted
 - **Gapless playback**, **crossfade** with an adjustable length, and **Replay Gain**.
 - An optional background that **takes its colors from the album art**. Rating stars and song info can be shown or hidden.
 - Favorite, rate, add to playlist, start a radio, share, or go to the album or artist straight from the player.
+- **Combined heart and + button** (off by default): one tap makes the song a favorite, and the next opens your playlists with the heart beside them. The sleep timer gets a button of its own.
 - AirPlay and audio output picker.
 
 ### Queue & radio

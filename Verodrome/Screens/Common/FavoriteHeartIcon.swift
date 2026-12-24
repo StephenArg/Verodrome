@@ -1,9 +1,6 @@
 import SwiftUI
 
-/// The heart on a favorite toggle. Favoriting squashes it, springs it up large with a
-/// wobble, and throws a glow, a ring and a spray of hearts and dots out around it;
-/// unfavoriting gives it a quick shrink. Only a change on the same item animates, so a
-/// player moving on to a song with a different favorite state just swaps the glyph.
+/// The heart on a favorite toggle, with `FavoritePop`'s animation.
 struct FavoriteHeartIcon: View {
     let isFavorite: Bool
     /// What the heart belongs to. When this changes it's a different item, not a toggle.
@@ -11,6 +8,27 @@ struct FavoriteHeartIcon: View {
     var font: Font
     var onColor: Color
     var offColor: Color
+
+    var body: some View {
+        Image(systemName: isFavorite ? "heart.fill" : "heart")
+            .font(font)
+            .foregroundStyle(isFavorite ? onColor : offColor)
+            // The colour changes outright: the glyph swap and the pop carry the change,
+            // and fading from the off colour to the accent passes through a muddy dark.
+            .contentTransition(.symbolEffect(.replace))
+            .modifier(FavoritePop(isFavorite: isFavorite, itemID: itemID, color: onColor))
+    }
+}
+
+/// How a glyph answers a favorite toggle. Favoriting squashes it, springs it up large with a
+/// wobble, and throws a glow, a ring and a spray of hearts and dots out around it;
+/// unfavoriting gives it a quick shrink. Only a change on the same item animates, so a
+/// player moving on to a song with a different favorite state just swaps the glyph.
+struct FavoritePop: ViewModifier {
+    let isFavorite: Bool
+    /// What the glyph belongs to. When this changes it's a different item, not a toggle.
+    let itemID: String
+    let color: Color
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var likePulse = 0
@@ -26,13 +44,8 @@ struct FavoriteHeartIcon: View {
         var tilt: Double = 0
     }
 
-    var body: some View {
-        Image(systemName: isFavorite ? "heart.fill" : "heart")
-            .font(font)
-            .foregroundStyle(isFavorite ? onColor : offColor)
-            // The colour changes outright: the glyph swap and the pop carry the change,
-            // and fading from the off colour to the accent passes through a muddy dark.
-            .contentTransition(.symbolEffect(.replace))
+    func body(content: Content) -> some View {
+        content
             .keyframeAnimator(initialValue: Pose(), trigger: likePulse) { content, pose in
                 content
                     .scaleEffect(pose.scale)
@@ -61,7 +74,7 @@ struct FavoriteHeartIcon: View {
                 SpringKeyframe(1.0, duration: 0.28, spring: .bouncy)
             }
             .background {
-                HeartBurst(pulse: likePulse, color: onColor)
+                HeartBurst(pulse: likePulse, color: color)
             }
             .onChange(of: Snapshot(itemID: itemID, isFavorite: isFavorite)) { old, new in
                 guard old.itemID == new.itemID, old.isFavorite != new.isFavorite, !reduceMotion else { return }

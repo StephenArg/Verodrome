@@ -214,4 +214,27 @@ final class UserSettingsTests: XCTestCase {
         XCTAssertEqual(reloaded.playlistSwipeLeftAction, "remove")
         XCTAssertEqual(reloaded.swipeLeftAction, "queue")
     }
+
+    /// The players keep a heart and a plus of their own until the user asks for one button,
+    /// also after an update from a version without the setting.
+    @MainActor
+    func testCombinedFavoriteAndPlaylistButtonIsOffUntilTurnedOn() throws {
+        let suiteName = "UserSettingsTests.combinedButton.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let snapshotKey = "com.verodrome.settings.snapshot.v1"
+
+        let store = SettingsStore(defaults: defaults)
+        XCTAssertFalse(store.combinesFavoriteAndPlaylists)
+        store.combinesFavoriteAndPlaylists = true
+        store.save()
+        XCTAssertTrue(SettingsStore(defaults: defaults).combinesFavoriteAndPlaylists)
+
+        var blob = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: XCTUnwrap(defaults.data(forKey: snapshotKey))) as? [String: Any]
+        )
+        XCTAssertNotNil(blob.removeValue(forKey: "combinesFavoriteAndPlaylists"))
+        defaults.set(try JSONSerialization.data(withJSONObject: blob), forKey: snapshotKey)
+        XCTAssertFalse(SettingsStore(defaults: defaults).combinesFavoriteAndPlaylists)
+    }
 }

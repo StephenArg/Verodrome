@@ -22,6 +22,15 @@ struct NowPlayingSettingsView: View {
             }
 
             Section {
+                Toggle("Combine Heart and + Buttons", isOn: $settings.combinesFavoriteAndPlaylists)
+                    .onChange(of: settings.combinesFavoriteAndPlaylists) { _, _ in settings.save() }
+            } header: {
+                Text("Favorites and Playlists")
+            } footer: {
+                Text("Puts one + button where the heart is, and a sleep timer button where the + was. Tap + to make the song a favorite right away. It turns into a checkmark, which opens your playlists and the heart. The checkmark shows on any song that is a favorite or in a playlist. The mini player's + works the same way.")
+            }
+
+            Section {
                 Toggle("Show Lyrics Instead of Artwork", isOn: $settings.showLyricsInPlayer)
                     .onChange(of: settings.showLyricsInPlayer) { _, _ in settings.save() }
                 Toggle("Load Lyrics When Available", isOn: $settings.showMiniLyrics)
