@@ -168,6 +168,7 @@ struct HomeView: View {
             await AlbumExplicitTrackSync.backfillIfNeeded()
             await loadTiles()
             await loadLibraryTotals()
+            LaunchProgress.shared.finish(.home)
             // Server top-up runs once per view lifetime, after local tiles are on screen.
             guard !didRequestInitialRefresh, !librarySync.isSyncing else { return }
             didRequestInitialRefresh = true

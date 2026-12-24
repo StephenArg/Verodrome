@@ -237,4 +237,25 @@ final class UserSettingsTests: XCTestCase {
         defaults.set(try JSONSerialization.data(withJSONObject: blob), forKey: snapshotKey)
         XCTAssertFalse(SettingsStore(defaults: defaults).combinesFavoriteAndPlaylists)
     }
+
+    @MainActor
+    func testLaunchAnimationIsOnUntilTurnedOff() throws {
+        let suiteName = "UserSettingsTests.launchAnimation.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let snapshotKey = "com.verodrome.settings.snapshot.v1"
+
+        let store = SettingsStore(defaults: defaults)
+        XCTAssertTrue(store.launchAnimationEnabled)
+        store.launchAnimationEnabled = false
+        store.save()
+        XCTAssertFalse(SettingsStore(defaults: defaults).launchAnimationEnabled)
+
+        var blob = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: XCTUnwrap(defaults.data(forKey: snapshotKey))) as? [String: Any]
+        )
+        XCTAssertNotNil(blob.removeValue(forKey: "launchAnimationEnabled"))
+        defaults.set(try JSONSerialization.data(withJSONObject: blob), forKey: snapshotKey)
+        XCTAssertTrue(SettingsStore(defaults: defaults).launchAnimationEnabled)
+    }
 }

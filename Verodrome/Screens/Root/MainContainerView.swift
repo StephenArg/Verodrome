@@ -16,6 +16,7 @@ struct MainContainerView: View {
             Group {
                 if horizontalSizeClass == .regular {
                     RootSplitView(section: $section)
+                        .environment(\.floatingPlayerHeight, VerodromeTheme.miniPlayerHeight + 16)
                 } else {
                     RootTabView(section: $section)
                 }
@@ -59,5 +60,19 @@ struct MainContainerView: View {
                 window.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
             }
         }
+    }
+}
+
+private struct FloatingPlayerHeightKey: EnvironmentKey {
+    static let defaultValue: CGFloat = 0
+}
+
+extension EnvironmentValues {
+    /// How much of a screen's foot the floating mini player covers on iPad. Lists scroll
+    /// past it; a screen with something fixed down there has to leave this much room. Zero
+    /// on iPhone, where the bottom bar is part of the safe area.
+    var floatingPlayerHeight: CGFloat {
+        get { self[FloatingPlayerHeightKey.self] }
+        set { self[FloatingPlayerHeightKey.self] = newValue }
     }
 }

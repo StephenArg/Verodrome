@@ -4,17 +4,39 @@ import VerodromeKit
 
 struct RootLaunchView: View {
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject private var settings: SettingsStore
     @EnvironmentObject private var account: AccountStore
     @EnvironmentObject private var librarySync: LibrarySyncCoordinator
     @EnvironmentObject private var player: PlayerViewModel
     @StateObject private var router = AppRouter()
+    @State private var showsCurtain = !LaunchProgress.shared.isOver
 
     var body: some View {
+        ZStack {
+            screen
+                .accessibilityHidden(showsCurtain)
+            if showsCurtain {
+                LaunchCurtain(
+                    isAnimated: settings.launchAnimationEnabled,
+                    waitsForHome: account.isLoggedIn && settings.enabledRootTabs.contains(.home)
+                ) {
+                    withAnimation(.easeInOut(duration: 0.35)) { showsCurtain = false }
+                }
+                .transition(
+                    reduceMotion || !settings.launchAnimationEnabled
+                        ? .opacity : .opacity.combined(with: .scale(scale: 1.06))
+                )
+                .zIndex(1)
+            }
+        }
+    }
+
+    private var screen: some View {
         Group {
             switch router.launchPhase {
             case .loading:
-                LaunchLoadingView()
+                VerodromeTheme.background.ignoresSafeArea()
             case .login:
                 LoginView()
             case .syncing, .main:
@@ -57,30 +79,5 @@ struct RootLaunchView: View {
         withTransaction(transaction) {
             router.resolveLaunchPhase(isLoggedIn: account.isLoggedIn)
         }
-    }
-}
-
-/// Shown until the stored account has been checked. Blank like the launch screen it
-/// follows; the spinner only fades in if the check is slow, so a quick one doesn't
-/// flash it on the way to sign-in.
-private struct LaunchLoadingView: View {
-    @State private var showsSpinner = false
-
-    var body: some View {
-        ZStack {
-            Color(uiColor: .systemBackground)
-                .ignoresSafeArea()
-            ProgressView()
-                .controlSize(.large)
-                .opacity(showsSpinner ? 1 : 0)
-        }
-        .task {
-            try? await Task.sleep(for: .milliseconds(300))
-            withAnimation(.easeIn(duration: 0.2)) {
-                showsSpinner = true
-            }
-        }
-        .accessibilityElement()
-        .accessibilityLabel("Loading")
     }
 }

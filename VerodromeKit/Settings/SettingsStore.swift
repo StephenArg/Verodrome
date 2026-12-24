@@ -55,6 +55,8 @@ public final class SettingsStore: ObservableObject {
     /// One button in the players for favorites and playlists: a plus that makes the song a
     /// favorite, then a check that opens the playlist sheet.
     @Published public var combinesFavoriteAndPlaylists: Bool = false
+    /// The logo draws itself while the app opens. Off shows it as a still image.
+    @Published public var launchAnimationEnabled: Bool = true
     /// Hold skip jumps by `miniSkipInterval` instead of changing playback speed.
     @Published public var miniSkipEnabled: Bool = true
     @Published public var miniSkipInterval: MiniSkipInterval = .default
@@ -120,6 +122,7 @@ public final class SettingsStore: ObservableObject {
         var hideExplicitSongs: Bool
         var highlightExplicitLyrics: Bool
         var combinesFavoriteAndPlaylists: Bool
+        var launchAnimationEnabled: Bool
         var miniSkipEnabled: Bool
         var miniSkipInterval: MiniSkipInterval
         var carPlayMiniSkipEnabled: Bool
@@ -179,6 +182,7 @@ public final class SettingsStore: ObservableObject {
             hideExplicitSongs: Bool,
             highlightExplicitLyrics: Bool,
             combinesFavoriteAndPlaylists: Bool,
+            launchAnimationEnabled: Bool,
             miniSkipEnabled: Bool,
             miniSkipInterval: MiniSkipInterval,
             carPlayMiniSkipEnabled: Bool,
@@ -237,6 +241,7 @@ public final class SettingsStore: ObservableObject {
             self.hideExplicitSongs = hideExplicitSongs
             self.highlightExplicitLyrics = highlightExplicitLyrics
             self.combinesFavoriteAndPlaylists = combinesFavoriteAndPlaylists
+            self.launchAnimationEnabled = launchAnimationEnabled
             self.miniSkipEnabled = miniSkipEnabled
             self.miniSkipInterval = miniSkipInterval
             self.carPlayMiniSkipEnabled = carPlayMiniSkipEnabled
@@ -297,6 +302,7 @@ public final class SettingsStore: ObservableObject {
             case hideExplicitSongs
             case highlightExplicitLyrics
             case combinesFavoriteAndPlaylists
+            case launchAnimationEnabled
             case miniSkipEnabled
             case miniSkipInterval
             case carPlayMiniSkipEnabled
@@ -363,6 +369,7 @@ public final class SettingsStore: ObservableObject {
             hideExplicitSongs = try c.decodeIfPresent(Bool.self, forKey: .hideExplicitSongs) ?? false
             highlightExplicitLyrics = try c.decodeIfPresent(Bool.self, forKey: .highlightExplicitLyrics) ?? false
             combinesFavoriteAndPlaylists = try c.decodeIfPresent(Bool.self, forKey: .combinesFavoriteAndPlaylists) ?? false
+            launchAnimationEnabled = try c.decodeIfPresent(Bool.self, forKey: .launchAnimationEnabled) ?? true
             miniSkipEnabled = try c.decodeIfPresent(Bool.self, forKey: .miniSkipEnabled) ?? true
             miniSkipInterval = try c.decodeIfPresent(MiniSkipInterval.self, forKey: .miniSkipInterval) ?? .default
             carPlayMiniSkipEnabled = try c.decodeIfPresent(Bool.self, forKey: .carPlayMiniSkipEnabled) ?? false
@@ -446,6 +453,7 @@ public final class SettingsStore: ObservableObject {
             try c.encode(hideExplicitSongs, forKey: .hideExplicitSongs)
             try c.encode(highlightExplicitLyrics, forKey: .highlightExplicitLyrics)
             try c.encode(combinesFavoriteAndPlaylists, forKey: .combinesFavoriteAndPlaylists)
+            try c.encode(launchAnimationEnabled, forKey: .launchAnimationEnabled)
             try c.encode(miniSkipEnabled, forKey: .miniSkipEnabled)
             try c.encode(miniSkipInterval, forKey: .miniSkipInterval)
             try c.encode(carPlayMiniSkipEnabled, forKey: .carPlayMiniSkipEnabled)
@@ -534,6 +542,7 @@ public final class SettingsStore: ObservableObject {
             hideExplicitSongs: hideExplicitSongs,
             highlightExplicitLyrics: highlightExplicitLyrics,
             combinesFavoriteAndPlaylists: combinesFavoriteAndPlaylists,
+            launchAnimationEnabled: launchAnimationEnabled,
             miniSkipEnabled: miniSkipEnabled,
             miniSkipInterval: miniSkipInterval,
             carPlayMiniSkipEnabled: carPlayMiniSkipEnabled,
@@ -755,6 +764,7 @@ public final class SettingsStore: ObservableObject {
             hideExplicitSongs = snapshot.hideExplicitSongs
             highlightExplicitLyrics = snapshot.highlightExplicitLyrics
             combinesFavoriteAndPlaylists = snapshot.combinesFavoriteAndPlaylists
+            launchAnimationEnabled = snapshot.launchAnimationEnabled
             miniSkipEnabled = snapshot.miniSkipEnabled
             miniSkipInterval = snapshot.miniSkipInterval
             carPlayMiniSkipEnabled = snapshot.carPlayMiniSkipEnabled

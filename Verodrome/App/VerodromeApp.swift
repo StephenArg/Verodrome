@@ -41,6 +41,7 @@ struct VerodromeApp: App {
                     radioContinuation.attach(player: player, shuffleAll: shuffleAll)
                     WatchRemoteController.shared.libraryDidStart()
                     themeManager.applyTheme()
+                    LaunchProgress.shared.finish(.player)
                     await kit.remoteQueue.check()
                 }
                 .overlay {

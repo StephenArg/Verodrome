@@ -120,6 +120,7 @@ Verodrome is a native iPhone, iPad and CarPlay music player for your self-hosted
 ### Diagnostics
 
 - **Event Log** with severity filters and export, for troubleshooting playback and sync.
+- **Chat with the maintainer** from Give Feedback or Contact Support, without an account and anonymous unless you give a name. Contact Support also links to Discord and GitHub.
 
 ## Requirements
 

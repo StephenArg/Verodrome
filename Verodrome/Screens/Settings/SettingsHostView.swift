@@ -66,6 +66,9 @@ struct SettingsHostView: View {
             .verodromePlainRow()
 
             Section("Advanced") {
+                NavigationLink { MaintainerChatView(title: "Give Feedback") } label: {
+                    settingsLabel("Give Feedback", systemImage: "text.bubble")
+                }
                 NavigationLink { EventLogView() } label: {
                     settingsLabel("Event Log", systemImage: "doc.text.magnifyingglass")
                 }

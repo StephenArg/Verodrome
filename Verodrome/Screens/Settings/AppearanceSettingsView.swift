@@ -43,6 +43,15 @@ struct AppearanceSettingsView: View {
                     Text("App Icon")
                 }
             }
+
+            Section {
+                Toggle("Launch Animation", isOn: $settings.launchAnimationEnabled)
+                    .onChange(of: settings.launchAnimationEnabled) { _, _ in settings.save() }
+            } header: {
+                Text("Launch")
+            } footer: {
+                Text("The logo draws itself while Verodrome opens. When this is off, it's a still image.")
+            }
         }
         .verodromePlainList()
         .navigationTitle("Appearance")

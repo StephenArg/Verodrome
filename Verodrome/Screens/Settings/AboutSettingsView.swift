@@ -7,8 +7,8 @@ struct AboutSettingsView: View {
                 Link(destination: URL(string: "https://github.com/verodrome/verodrome")!) {
                     Label("Documentation", systemImage: "book")
                 }
-                Link(destination: URL(string: "mailto:support@verodrome.app")!) {
-                    Label("Contact Support", systemImage: "envelope")
+                NavigationLink { ContactSupportView() } label: {
+                    Label("Contact Support", systemImage: "text.bubble")
                 }
             }
 
