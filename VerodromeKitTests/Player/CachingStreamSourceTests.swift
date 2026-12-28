@@ -13,29 +13,53 @@ final class CachingStreamSourceTests: XCTestCase {
             var mimeType = "audio/mpeg"
             var chunkSize = 8 * 1024
             var chunkDelay: TimeInterval = 0
+            var headers: [String: String] = [:]
+            /// Silence after this many bytes.
+            var pause: (after: Int, seconds: TimeInterval)?
         }
         nonisolated(unsafe) static var responses: [URL: Response] = [:]
+        /// Served once each, before `responses`.
+        nonisolated(unsafe) static var first: [URL: [Response]] = [:]
+        nonisolated(unsafe) static var failures: [URL: URLError] = [:]
+        nonisolated(unsafe) static var timeouts: [URL: TimeInterval] = [:]
+        private static let lock = NSLock()
+
+        private static func answer(to request: URLRequest) -> Response? {
+            guard let url = request.url else { return nil }
+            return lock.withLock {
+                timeouts[url] = request.timeoutInterval
+                guard let next = first[url]?.first else { return responses[url] }
+                first[url]?.removeFirst()
+                return next
+            }
+        }
         private var isStopped = false
 
         override class func canInit(with request: URLRequest) -> Bool { true }
         override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
         override func startLoading() {
-            guard let url = request.url, let stub = Self.responses[url] else {
-                client?.urlProtocol(self, didFailWithError: URLError(.fileDoesNotExist))
+            guard let url = request.url, let stub = Self.answer(to: request) else {
+                let failure = request.url.flatMap { Self.failures[$0] } ?? URLError(.fileDoesNotExist)
+                client?.urlProtocol(self, didFailWithError: failure)
                 return
             }
             let response = HTTPURLResponse(
                 url: url,
                 statusCode: stub.status,
                 httpVersion: "HTTP/1.1",
-                headerFields: ["Content-Type": stub.mimeType]
+                headerFields: stub.headers.merging(["Content-Type": stub.mimeType]) { $1 }
             )!
             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
             DispatchQueue.global().async {
                 var offset = 0
                 while offset < stub.body.count, !self.isStopped {
-                    let end = min(offset + stub.chunkSize, stub.body.count)
+                    var end = min(offset + stub.chunkSize, stub.body.count)
+                    if let pause = stub.pause {
+                        if offset == pause.after { Thread.sleep(forTimeInterval: pause.seconds) }
+                        if offset < pause.after { end = min(end, pause.after) }
+                    }
+                    if self.isStopped { return }
                     self.client?.urlProtocol(self, didLoad: stub.body.subdata(in: offset..<end))
                     offset = end
                     if stub.chunkDelay > 0 { Thread.sleep(forTimeInterval: stub.chunkDelay) }

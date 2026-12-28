@@ -10,6 +10,7 @@ struct PopupPlayerView: View {
     @EnvironmentObject private var settings: SettingsStore
     @ObservedObject private var downloadCenter = DownloadCenter.shared
     @ObservedObject private var tintResolver = ArtworkTintResolver.shared
+    /// Not read here, but the quality label depends on it (`currentStreamingQuality`).
     @ObservedObject private var networkMonitor = NetworkMonitor.shared
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
@@ -97,6 +98,10 @@ struct PopupPlayerView: View {
                 }
             }
         }
+        .listeningScreens(
+            isCovered: bottomPanel != nil || !router.playerDestinations.isEmpty || player.isStartingRadio,
+            isReading: showingLyrics
+        )
         .presentationDragIndicator(.visible)
         .presentationDetents([.large])
         .presentationCornerRadius(24)
@@ -173,16 +178,20 @@ struct PopupPlayerView: View {
                             fitAlignment: .leading
                         )
 
-                        artistCreditsRow
-                            .opacity(
-                                artistCredits.isEmpty
-                                    && downloadStatus == .none
-                                    && player.currentItem?.isLyricsExplicit != true
-                                    ? 0 : 1
-                            )
+                        if settings.playerLayout.showsArtist || settings.playerLayout.showsBadges {
+                            artistCreditsRow
+                                .opacity(
+                                    artistCredits.isEmpty
+                                        && downloadStatus == .none
+                                        && player.currentItem?.isLyricsExplicit != true
+                                        ? 0 : 1
+                                )
+                        }
                     }
 
-                    favoriteButton
+                    if settings.playerLayout.showsFavorite {
+                        favoriteButton
+                    }
                 }
 
                 if !player.statusMessage.isEmpty {
@@ -206,7 +215,7 @@ struct PopupPlayerView: View {
 
             bottomActionBar
                 .padding(.horizontal)
-                .padding(.top, chrome.bottomBarTopPadding)
+                .padding(.top, settings.playerLayout.buttons.isEmpty ? 0 : chrome.bottomBarTopPadding)
                 .padding(.bottom, chrome.bottomBarBottomPadding)
                 .layoutPriority(1)
         }
@@ -475,9 +484,9 @@ struct PopupPlayerView: View {
     /// z-centered so unequal chevron / menu widths don't shift it.
     private var playerHeader: some View {
         EquatableView(content: PlayerHeader(
-            headerTitle: headerTitle,
+            headerTitle: settings.playerLayout.showsAlbum ? headerTitle : "",
             albumId: currentSong?.album?.compoundRemoteId,
-            isRadioContext: player.radioSeedTitle != nil,
+            isRadioContext: settings.playerLayout.showsAlbum && player.radioSeedTitle != nil,
             song: currentSong,
             downloadStatus: overflowDownloadStatus,
             showRatingStars: settings.showRatingStars,
@@ -552,11 +561,11 @@ struct PopupPlayerView: View {
 
     /// Compact quality label shown opposite the rating stars: "FLAC 96/24" for lossless
     /// files whose resolution is known, file type and bitrate for the rest.
-    /// When lossless→MP3 transcoding is active, show the target stream quality instead
-    /// of the library file's original format/bitrate.
+    /// While a converted copy plays, show its format and bitrate instead of the library
+    /// file's own.
     private func songInfoText(for song: Song) -> String? {
         if let quality = activeTranscodeQuality(for: song), let kbps = quality.maxBitRate {
-            return "MP3 · \(kbps) kbps"
+            return "\(quality.isAAC ? "AAC" : "MP3") · \(kbps) kbps"
         }
         let format = fileTypeLabel(for: song.contentType)
         if let format, let resolution = AudioResolution.label(
@@ -577,15 +586,14 @@ struct PopupPlayerView: View {
         return parts.joined(separator: " · ")
     }
 
-    /// True when current streaming settings ask the server to convert this lossless file.
+    /// True when the server converts this lossless file, or already did.
     private func isTranscoding(_ song: Song) -> Bool {
         activeTranscodeQuality(for: song) != nil
     }
 
     private func activeTranscodeQuality(for song: Song) -> AudioTranscodeQuality? {
-        let quality = networkMonitor.isExpensive
-            ? settings.streamingQualityCellular
-            : settings.streamingQualityWifi
+        // Before anything is loaded, what the settings would ask for.
+        let quality = player.playingQuality ?? settings.currentStreamingQuality
         let resolved = AudioTranscodeResolver.resolve(quality: quality, contentType: song.contentType)
         return resolved.format != nil ? quality : nil
     }
@@ -619,44 +627,89 @@ struct PopupPlayerView: View {
         }
     }
 
-    // MARK: - Bottom action bar (AirPlay / Lyrics / Speed / Sleep / Share / Queue)
+    // MARK: - Bottom action bar
 
+    /// The buttons the user has kept, in their order. The usual six stand in two groups of
+    /// three, unless a running sleep timer needs the room between them. Fewer are drawn
+    /// larger and spread evenly, more just spread evenly.
     private var bottomActionBar: some View {
-        let icon = chrome.bottomIconFrame
-        let glyph = chrome.bottomGlyphSize
-        return HStack(spacing: chrome.bottomBarSpacing) {
+        let buttons = settings.playerLayout.buttons
+        let showsTimerChip = player.sleepTimerDeadline != nil && !buttons.contains(.sleepTimer)
+        let isGrouped = buttons.count == 6 && !showsTimerChip
+        let isSparse = buttons.count < 6
+        let size = BottomIconSize(chrome: chrome, buttonCount: buttons.count)
+        return HStack(spacing: isGrouped ? chrome.bottomBarSpacing : 0) {
+            if isSparse { Spacer(minLength: 0) }
+            ForEach(Array(buttons.enumerated()), id: \.element) { index, button in
+                if index == buttons.count / 2 {
+                    bottomBarMiddle(isGrouped: isGrouped)
+                }
+                bottomBarButton(button, size: size)
+                if !isGrouped, isSparse || index < buttons.count - 1 {
+                    Spacer(minLength: 4)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        // The others make room for the countdown.
+        .animation(.snappy, value: player.sleepTimerDeadline != nil)
+    }
+
+    /// A running sleep timer shows in the middle of a row that has no button for it.
+    @ViewBuilder
+    private func bottomBarMiddle(isGrouped: Bool) -> some View {
+        if let deadline = player.sleepTimerDeadline, !settings.playerLayout.buttons.contains(.sleepTimer) {
+            SleepTimerChip(
+                deadline: deadline,
+                accentColor: themeManager.accentColor,
+                onStart: { player.startSleepTimer(hours: $0, minutes: $1) },
+                onCancel: { player.cancelSleepTimer() }
+            )
+            .fixedSize()
+            Spacer(minLength: 4)
+        } else if isGrouped {
+            Spacer(minLength: 0)
+        }
+    }
+
+    @ViewBuilder
+    private func bottomBarButton(_ button: PlayerButton, size: BottomIconSize) -> some View {
+        switch button {
+        case .airPlay:
             AirPlayRoutePicker()
                 .frame(width: 24, height: 24)
-                .scaleEffect(icon / 24)
-                .frame(width: icon, height: icon)
+                .scaleEffect(size.frame / 24)
+                .frame(width: size.frame, height: size.frame)
 
+        case .lyrics:
             Button {
                 // Always tappable so SwiftUI's disabled styling can't grey the icon out
                 // while lyrics mode is off. Tint alone reflects active / empty-lyrics state.
                 toggleLyrics()
             } label: {
                 Image(systemName: "text.quote")
-                    .font(chrome.bottomIconFont)
+                    .font(size.font)
                     .foregroundStyle(lyricsButtonTint)
-                    .frame(width: icon, height: icon)
+                    .frame(width: size.frame, height: size.frame)
             }
             .accessibilityLabel(settings.showLyricsInPlayer ? "Show Artwork" : "Show Lyrics")
 
+        case .speed:
             HStack(spacing: 6) {
                 PlaybackSpeedMenuButton(
                     playbackSpeed: player.playbackSpeed,
                     isRandomPlaybackSpeed: player.isRandomPlaybackSpeed,
                     isEnabled: player.currentItem?.isLiveStream != true,
                     accentColor: themeManager.accentColor,
-                    iconFontSize: glyph,
+                    iconFontSize: size.glyph,
                     onSelect: { player.setPlaybackSpeed($0) },
                     onSelectRandom: { player.setPlaybackSpeedRandom() }
                 )
-                .frame(width: icon, height: icon)
+                .frame(width: size.frame, height: size.frame)
                 .accessibilityLabel("Playback Speed")
 
-                // The sleep-timer chip owns the center of the bar; keep the speed control
-                // as an icon only so the countdown has room.
+                // A running sleep timer needs room for its countdown; keep the speed
+                // control as an icon only then.
                 if player.sleepTimerDeadline == nil,
                    player.isRandomPlaybackSpeed
                     || !PlaybackSpeed.isEqual(player.playbackSpeed, 1)
@@ -664,63 +717,49 @@ struct PopupPlayerView: View {
                     Text(PlaybackSpeed.label(for: player.playbackSpeed))
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(playbackSpeedLabelColor)
+                        .fixedSize()
                         .accessibilityLabel("Current speed \(PlaybackSpeed.label(for: player.playbackSpeed))")
                 }
             }
 
-            if let deadline = player.sleepTimerDeadline, !settings.combinesFavoriteAndPlaylists {
-                SleepTimerChip(
-                    deadline: deadline,
-                    accentColor: themeManager.accentColor,
-                    onStart: { player.startSleepTimer(hours: $0, minutes: $1) },
-                    onCancel: { player.cancelSleepTimer() }
-                )
-                .frame(maxWidth: .infinity)
-            } else {
-                Spacer(minLength: 0)
-            }
-
+        case .share:
             Button {
                 presentShareSheet()
             } label: {
                 Image(systemName: "square.and.arrow.up")
                     // Slightly under the neighboring outline icons at the same point size.
-                    .font(.system(size: glyph, weight: .regular))
+                    .font(.system(size: size.glyph, weight: .regular))
                     .foregroundStyle(.primary)
-                    .frame(width: icon, height: icon)
+                    .frame(width: size.frame, height: size.frame)
+            }
+            .accessibilityLabel("Share")
+
+        case .playlist:
+            PlayerPlaylistButton(songId: currentSong?.remoteId, iconSize: size.frame, font: size.font) {
+                bottomPanel = .addToPlaylist
             }
 
-            // Combined, adding to a playlist moves up to the heart's place, and the sleep
-            // timer gets this one.
-            if settings.combinesFavoriteAndPlaylists {
-                SleepTimerButton(
-                    deadline: player.sleepTimerDeadline,
-                    accentColor: themeManager.accentColor,
-                    iconSize: icon,
-                    onStart: { player.startSleepTimer(hours: $0, minutes: $1) },
-                    onCancel: { player.cancelSleepTimer() }
-                )
-            } else {
-                PlayerPlaylistButton(songId: currentSong?.remoteId, iconSize: icon) {
-                    bottomPanel = .addToPlaylist
-                }
-            }
+        case .sleepTimer:
+            SleepTimerButton(
+                deadline: player.sleepTimerDeadline,
+                accentColor: themeManager.accentColor,
+                iconSize: size.frame,
+                font: size.font,
+                onStart: { player.startSleepTimer(hours: $0, minutes: $1) },
+                onCancel: { player.cancelSleepTimer() }
+            )
 
+        case .queue:
             Button {
                 bottomPanel = .queue
             } label: {
                 Image(systemName: "list.bullet")
-                    .font(chrome.bottomIconFont)
+                    .font(size.font)
                     .foregroundStyle(.primary)
-                    .frame(width: icon, height: icon)
+                    .frame(width: size.frame, height: size.frame)
             }
+            .accessibilityLabel("Queue")
         }
-        .buttonStyle(.plain)
-        // Share makes room for the sleep timer button's countdown.
-        .animation(
-            .snappy,
-            value: settings.combinesFavoriteAndPlaylists && player.sleepTimerDeadline != nil
-        )
     }
 
     // MARK: - Favorite
@@ -764,15 +803,19 @@ struct PopupPlayerView: View {
         // only inserted when it has something to show — a zero-size icon still claimed
         // HStack spacing and pushed the artist name off the title's leading edge.
         HStack(spacing: 5) {
-            if downloadStatus != .none {
-                DownloadStatusIcon(status: downloadStatus, size: 14, tint: themeManager.accentColor)
-                    .accessibilityLabel(downloadAccessibilityLabel)
-            }
-            if player.currentItem?.isLyricsExplicit == true {
-                ExplicitBadge()
+            if settings.playerLayout.showsBadges {
+                if downloadStatus != .none {
+                    DownloadStatusIcon(status: downloadStatus, size: 14, tint: themeManager.accentColor)
+                        .accessibilityLabel(downloadAccessibilityLabel)
+                }
+                if player.currentItem?.isLyricsExplicit == true {
+                    ExplicitBadge()
+                }
             }
 
-            artistCreditsContent
+            if settings.playerLayout.showsArtist {
+                artistCreditsContent
+            }
         }
     }
 
@@ -1773,17 +1816,34 @@ private struct SleepTimerChip: View {
     }
 }
 
+/// Measures of the bottom row's icons, which grow as there are fewer of them.
+private struct BottomIconSize {
+    let frame: CGFloat
+    /// Point size for the icons that need a smaller one to look as large as the rest.
+    let glyph: CGFloat
+    let font: Font
+
+    init(chrome: PlayerChrome, buttonCount: Int) {
+        let scale = CGFloat(PlayerLayoutSettings.iconScale(buttonCount: buttonCount))
+        frame = chrome.bottomIconFrame * scale
+        glyph = chrome.bottomGlyphSize * scale
+        font = scale == 1
+            ? chrome.bottomIconFont
+            : .system(size: UIFont.preferredFont(forTextStyle: chrome.isLarge ? .title2 : .title3).pointSize * scale)
+    }
+}
+
 /// Sleep timer icon in the bottom bar, there whether or not a timer is running. A running one
 /// lights it up and puts the countdown beside it, in place of `SleepTimerChip`.
 private struct SleepTimerButton: View {
     let deadline: Date?
     var accentColor: Color
     let iconSize: CGFloat
+    let font: Font
     var onStart: (Int, Int) -> Void
     var onCancel: () -> Void
 
     @State private var showPanel = false
-    @Environment(\.playerChrome) private var chrome
 
     var body: some View {
         Button {
@@ -1798,7 +1858,7 @@ private struct SleepTimerButton: View {
                         .transition(.opacity)
                 }
                 Image(systemName: deadline == nil ? "moon.zzz" : "moon.zzz.fill")
-                    .font(chrome.bottomIconFont)
+                    .font(font)
                     .contentTransition(.symbolEffect(.replace))
                     .frame(width: iconSize, height: iconSize)
             }
@@ -1942,17 +2002,17 @@ struct AddToPlaylistSheet: View {
 private struct PlayerPlaylistButton: View {
     let songId: String?
     let iconSize: CGFloat
+    let font: Font
     let action: () -> Void
 
     @ObservedObject private var membership = PlaylistMembershipIndex.shared
     @EnvironmentObject private var themeManager: ThemeManager
-    @Environment(\.playerChrome) private var chrome
 
     var body: some View {
         let isInAnyPlaylist = songId.map { membership.isInAnyPlaylist(songId: $0) } ?? false
         Button(action: action) {
             Image(systemName: isInAnyPlaylist ? "checkmark.circle.fill" : "plus.circle")
-                .font(chrome.bottomIconFont)
+                .font(font)
                 // Theme accent — not `.tint` / `Color.accentColor`, and not under the
                 // bar-wide `.foregroundStyle(.primary)` that used to paint over it.
                 .foregroundStyle(isInAnyPlaylist ? themeManager.accentColor : Color.primary)

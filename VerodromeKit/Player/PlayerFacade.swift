@@ -88,6 +88,8 @@ public final class PlayerFacadeImpl: ObservableObject, PlayerFacade {
     @Published public private(set) var sleepTimerDeadline: Date?
     /// True while a switched-to track (or a seek into one) hasn't started making sound.
     @Published public private(set) var isLoadingTrack = false
+    /// See `BackendAudioPlayer.playingQuality`.
+    @Published public private(set) var playingQuality: AudioTranscodeQuality?
 
     /// The stored queue carries the scrub position, so it is rewritten as playback moves.
     /// Doing that per tick would be a file write a second; this interval keeps a relaunch
@@ -133,6 +135,10 @@ public final class PlayerFacadeImpl: ObservableObject, PlayerFacade {
             .removeDuplicates()
             .receive(on: DispatchQueue.main)
             .assign(to: &$isLoadingTrack)
+        audioPlayer.backend.$playingQuality
+            .removeDuplicates()
+            .receive(on: DispatchQueue.main)
+            .assign(to: &$playingQuality)
         // A new play context (or cleared queue) drops any sticky speed / Random mode
         // and cancels an active sleep timer — same "session" lifetime as playback speed.
         // No `receive(on:)` — queue mutations already happen on the main actor, and
@@ -512,6 +518,13 @@ public final class PlayerFacadeImpl: ObservableObject, PlayerFacade {
         audioPlayer.queueHandler.toggleShuffle()
         // Shuffle/repeat selected state is `currentShuffleType` / `currentRepeatType`.
         // Rewriting now-playing info or replacing CarPlay buttons on each tap flashes them.
+        syncRemoteShuffleRepeat()
+    }
+    /// Shuffles a songs-list queue around the playing track, or puts it back in list
+    /// order. Its origin (`.song`) is shared with queues that have no shuffle control, so
+    /// `toggleShuffle` turns it away; the caller decides when this one applies.
+    public func toggleSongsListShuffle() {
+        audioPlayer.queueHandler.toggleShuffle()
         syncRemoteShuffleRepeat()
     }
     public func toggleRepeat() {

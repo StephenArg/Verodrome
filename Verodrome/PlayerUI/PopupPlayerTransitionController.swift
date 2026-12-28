@@ -80,7 +80,7 @@ enum PopupPlayerPresenter {
         return top
     }
 
-    private static func existingHost() -> UIViewController? {
+    static func existingHost() -> UIViewController? {
         var current = topViewController()
         while let controller = current {
             // A host on its way out is not a reason to skip presenting a new one.

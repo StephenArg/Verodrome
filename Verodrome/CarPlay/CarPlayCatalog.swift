@@ -13,8 +13,10 @@ final class CarPlayCatalog {
     private weak var queueTemplate: CPListTemplate?
     private weak var playlistMembershipTemplate: CPListTemplate?
     private var playlistToggleInFlight: Set<String> = []
+    /// Counts the lists opened from the Library tab. Only the latest one is shown.
+    var listRequest = 0
 
-    private var itemCap: Int { min(200, CPListTemplate.maximumItemCount) }
+    var itemCap: Int { min(200, CPListTemplate.maximumItemCount) }
     private var imageRowCap: Int { max(1, Int(CPMaximumNumberOfGridImages)) }
     /// Recently Played is a 2-column condensed grid, so 6 tiles is 3 visible rows.
     /// Filling all `imageRowCap` slots pushes the sections below it off-screen.
@@ -226,6 +228,8 @@ final class CarPlayCatalog {
             (.playlists, "Playlists"),
             (.artists, "Artists"),
             (.albums, "Albums"),
+            (.songs, "Songs"),
+            (.genres, "Genres"),
             (.favorites, "Favorites"),
             (.downloads, "Downloads"),
             (.podcasts, "Podcasts")
@@ -249,7 +253,7 @@ final class CarPlayCatalog {
             )
             item.handler = { [weak self] _, completion in
                 Task { @MainActor in
-                    self?.pushLibraryCategory(category)
+                    await self?.pushLibraryCategory(category)
                     completion()
                 }
             }
@@ -269,7 +273,7 @@ final class CarPlayCatalog {
         VerodromeKit.shared.repository() ?? LibraryRepository(storage: PersistentStorage.shared)
     }
 
-    private func catalogAccount() -> Account? {
+    func catalogAccount() -> Account? {
         if let account = try? VerodromeKit.shared.activeAccount() {
             return account
         }
@@ -347,7 +351,7 @@ final class CarPlayCatalog {
                     self?.playAlbum(compoundRemoteId: ids[index])
                 }
             },
-            onSeeAll: { [weak self] in self?.pushAlbums(newestOnly: title == "Recently Added") }
+            onSeeAll: { [weak self] in self?.pushNewestAlbums() }
         )
     }
 
@@ -380,7 +384,7 @@ final class CarPlayCatalog {
                     self?.playPlaylist(compoundRemoteId: ids[index])
                 }
             },
-            onSeeAll: { [weak self] in self?.pushPlaylists() }
+            onSeeAll: { [weak self] in Task { await self?.pushPlaylists() } }
         )
     }
 
@@ -465,13 +469,15 @@ final class CarPlayCatalog {
 
     // MARK: - Library drill-in
 
-    private func pushLibraryCategory(_ category: LibraryCategory) {
+    private func pushLibraryCategory(_ category: LibraryCategory) async {
         switch category {
-        case .playlists: pushPlaylists()
-        case .artists: pushArtists()
-        case .albums: pushAlbums(newestOnly: false)
-        case .favorites: pushFavorites()
-        case .downloads: pushDownloads()
+        case .playlists: await pushPlaylists()
+        case .artists: await pushArtists()
+        case .albums: await pushAllAlbums()
+        case .songs: await pushSongs()
+        case .genres: await pushGenres()
+        case .favorites: await pushFavorites()
+        case .downloads: await pushDownloads()
         case .podcasts: pushPodcasts()
         default: break
         }
@@ -481,79 +487,11 @@ final class CarPlayCatalog {
         pushList(title: "Recents", items: recentsItems())
     }
 
-    func pushPlaylists() {
-        guard let account = try? VerodromeKit.shared.activeAccount(),
-              let playlists = try? VerodromeKit.shared.repository()?.fetchPlaylists(account: account) else {
-            pushEmpty(title: "Playlists")
-            return
-        }
-        let items: [CPListItem] = playlists.prefix(itemCap).map { playlist in
-            let item = CPListItem(text: playlist.name, detailText: "\(playlist.songCount) songs")
-            let playlistID = playlist.compoundRemoteId
-            let token = playlist.displayArtworkToken
-            item.handler = { [weak self] _, completion in
-                Task { @MainActor in
-                    self?.playPlaylist(compoundRemoteId: playlistID)
-                    completion()
-                }
-            }
-            applyListArtwork(item, token: token, kind: .playlist)
-            return item
-        }
-        pushList(title: "Playlists", items: Array(items))
-    }
-
-    func pushAlbums(newestOnly: Bool) {
+    func pushNewestAlbums() {
         Task { @MainActor in
             await AlbumExplicitTrackSync.backfillIfNeeded()
-            let albums = newestOnly ? self.newestAlbums() : self.allAlbums()
-            guard !albums.isEmpty else {
-                self.pushEmpty(title: newestOnly ? "Recently Added" : "Albums")
-                return
-            }
-            self.pushList(title: newestOnly ? "Recently Added" : "Albums", items: self.albumItems(albums))
+            self.pushList(title: "Recently Added", items: self.albumItems(self.newestAlbums()))
         }
-    }
-
-    func pushArtists() {
-        guard let account = try? VerodromeKit.shared.activeAccount(),
-              let artists = try? VerodromeKit.shared.repository()?.fetchArtists(account: account) else {
-            pushEmpty(title: "Artists")
-            return
-        }
-        let items: [CPListItem] = artists.prefix(itemCap).map { artist in
-            let item = CPListItem(text: artist.name, detailText: "\(artist.albumCount) albums")
-            let artistID = artist.compoundRemoteId
-            let token = artist.artworkToken
-            item.handler = { [weak self] _, completion in
-                Task { @MainActor in
-                    self?.playArtist(compoundRemoteId: artistID)
-                    completion()
-                }
-            }
-            applyListArtwork(item, token: token, kind: .artist)
-            return item
-        }
-        pushList(title: "Artists", items: Array(items))
-    }
-
-    func pushFavorites() {
-        guard let account = try? VerodromeKit.shared.activeAccount(),
-              let songs = try? VerodromeKit.shared.repository()?.fetchSongs(account: account, favoritesOnly: true) else {
-            pushEmpty(title: "Favorites")
-            return
-        }
-        pushList(title: "Favorites", items: songItems(songs, among: songs))
-    }
-
-    func pushDownloads() {
-        guard let account = try? VerodromeKit.shared.activeAccount(),
-              let songs = try? VerodromeKit.shared.repository()?.fetchSongs(account: account, cachedOnly: false) else {
-            pushEmpty(title: "Downloads")
-            return
-        }
-        let downloads = songs.filter(\.isDownloadedLocally)
-        pushList(title: "Downloads", items: songItems(downloads, among: downloads))
     }
 
     func pushPodcasts() {
@@ -1215,7 +1153,7 @@ final class CarPlayCatalog {
 
     /// Always attach a square so rows without art keep the same leading inset
     /// as rows with covers. A cache miss still shows the placeholder first.
-    private func applyListArtwork(_ item: CPListItem, token: String?, kind: ArtworkKind) {
+    func applyListArtwork(_ item: CPListItem, token: String?, kind: ArtworkKind) {
         item.setImage(CarPlayArtwork.cachedOrPlaceholder(token: token, size: ArtworkPixelSize.thumbnail))
         guard CarPlayArtwork.cachedImage(token: token, size: ArtworkPixelSize.thumbnail) == nil,
               let token, !token.isEmpty else { return }
@@ -1249,7 +1187,7 @@ final class CarPlayCatalog {
     /// drawn under the tab strip; the Now Playing control there is drawn by CarPlay
     /// itself while audio is playing (≤4 tabs).
     @discardableResult
-    private func withNowPlayingButton(_ template: CPListTemplate) -> CPListTemplate {
+    func withNowPlayingButton(_ template: CPListTemplate) -> CPListTemplate {
         let button = CPBarButton(image: CarPlayArtwork.barSymbol("waveform")) { [weak self] _ in
             self?.onOpenNowPlaying?()
         }
@@ -1259,25 +1197,28 @@ final class CarPlayCatalog {
     }
 
     func pushList(title: String, items: [CPListItem], showsNowPlayingButton: Bool = true) {
-        let template = listTemplate(title: title, items: items, showsNowPlayingButton: showsNowPlayingButton)
+        push(listTemplate(title: title, items: items, showsNowPlayingButton: showsNowPlayingButton), title: title)
+    }
+
+    func push(_ template: CPListTemplate, title: String) {
         guard let interfaceController else {
-            CarPlayLog.error("pushList(\(title)) dropped: no interface controller")
+            CarPlayLog.error("push(\(title)) dropped: no interface controller")
             return
         }
         let depth = interfaceController.templates.count
         interfaceController.pushTemplate(template, animated: true) { success, error in
             guard !success else { return }
             CarPlayLog.error(
-                "pushList(\(title)) failed at depth \(depth): \(error?.localizedDescription ?? "unknown error")"
+                "push(\(title)) failed at depth \(depth): \(error?.localizedDescription ?? "unknown error")"
             )
         }
     }
 
-    private func pushEmpty(title: String) {
+    func pushEmpty(title: String) {
         pushList(title: title, items: [emptyItem()])
     }
 
-    private func emptyItem() -> CPListItem {
+    func emptyItem() -> CPListItem {
         let item = CPListItem(text: "Nothing here yet", detailText: nil)
         item.handler = { _, completion in completion() }
         return item
@@ -1297,7 +1238,7 @@ final class CarPlayCatalog {
 
 /// CarPlay list rows can't host `ExplicitBadge`, so the letter leads the artist line.
 /// File-level so album search snapshots can format it off the main actor.
-private func carPlayArtistDetail(_ artist: String?, isExplicit: Bool) -> String? {
+func carPlayArtistDetail(_ artist: String?, isExplicit: Bool) -> String? {
     let name = artist?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     if isExplicit {
         return name.isEmpty ? "E" : "E  \(name)"

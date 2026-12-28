@@ -300,19 +300,24 @@ public final class AmpacheServerApi: @unchecked Sendable {
         var params: [String: String] = ["id": songId, "type": "song"]
         // Ampache wants bits per second here, not the kbps the rest of the app speaks.
         if let maxBitrate { params["bitrate"] = String(maxBitrate * 1000) }
-        if let format { params["format"] = format.rawValue }
+        if let format { params["format"] = Self.formatName(format) }
         return try? buildURL(action: "stream", parameters: params)
     }
 
     public func downloadURL(for songId: String, maxBitrate: Int? = nil, format: StreamFormat? = nil) -> URL? {
         var params: [String: String] = ["id": songId, "type": "song"]
         if let format, format != .original {
-            params["format"] = format.rawValue
+            params["format"] = Self.formatName(format)
             if let maxBitrate { params["bitrate"] = String(maxBitrate * 1000) }
         } else {
             params["format"] = StreamFormat.raw.rawValue
         }
         return try? buildURL(action: "download", parameters: params)
+    }
+
+    /// Ampache names formats by file extension, and AAC is only set up as M4A.
+    static func formatName(_ format: StreamFormat) -> String {
+        format == .aac ? "m4a" : format.rawValue
     }
 
     public func artworkURL(for objectId: String, kind: ArtworkKind, size: Int?) -> URL? {

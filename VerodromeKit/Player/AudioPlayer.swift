@@ -144,7 +144,7 @@ public final class AudioPlayer: ObservableObject {
             return
         }
         let (bitrate, format) = resolvedStreamParams(for: item)
-        PlayTrace.mark("settings loaded", details: "bitrate=\(bitrate.map(String.init) ?? "nil") format=\(format) eq=\(user.equalizerEnabled) expensiveNet=\(NetworkMonitor.shared.isExpensive)")
+        PlayTrace.mark("settings loaded", details: "bitrate=\(bitrate.map(String.init) ?? "nil") format=\(format) eq=\(user.equalizerEnabled) cellular=\(NetworkMonitor.shared.usesCellularQuality)")
         // Repeat-one must not gapless-queue the next track — AudioStreaming would
         // auto-start it at EOF and bypass our replay path.
         let repeatOne = queueHandler.repeatMode == .one
@@ -620,10 +620,7 @@ public final class AudioPlayer: ObservableObject {
     /// Stream URL params for a queue item from the active network quality setting.
     private func resolvedStreamParams(for item: QueueItem) -> (maxBitRate: Int?, format: StreamFormat) {
         // Read published settings directly — same source the Settings UI binds to.
-        let store = SettingsStore.shared
-        let quality = NetworkMonitor.shared.isExpensive
-            ? store.streamingQualityCellular
-            : store.streamingQualityWifi
+        let quality = SettingsStore.shared.currentStreamingQuality
         let contentType = contentType(for: item)
         let resolved = AudioTranscodeResolver.resolve(quality: quality, contentType: contentType)
         PlayTrace.mark(

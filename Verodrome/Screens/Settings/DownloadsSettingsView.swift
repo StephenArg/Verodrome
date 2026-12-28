@@ -53,16 +53,22 @@ struct DownloadsSettingsView: View {
                 }
 
                 Picker("Transcode Lossless", selection: $settings.downloadTranscodeQuality) {
-                    ForEach(AudioTranscodeQuality.allCases) { quality in
+                    ForEach(AudioTranscodeQuality.choices) { quality in
                         Text(quality.displayName).tag(quality)
                     }
                 }
                 .pickerStyle(.navigationLink)
-                .onChange(of: settings.downloadTranscodeQuality) { _, _ in settings.save() }
+                .onChange(of: settings.downloadTranscodeQuality) { _, quality in
+                    settings.save()
+                    AACSupport.shared.askAgain(for: quality)
+                }
             } header: {
                 Text("Music")
             } footer: {
-                Text("Albums, playlists, and songs wait for Wi-Fi when Only on Wi-Fi is selected. Tap Download Now on a waiting track to start it over cellular. Transcode Lossless applies to new downloads and queue prefetch; existing offline files are not re-fetched.")
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Albums, playlists, and songs wait for Wi-Fi when Only on Wi-Fi is selected. Tap Download Now on a waiting track to start it over cellular. Transcode Lossless applies to new downloads. Songs fetched ahead in the queue use the streaming quality in Playback. Existing offline files are not re-fetched.")
+                    AACRefusalNote(qualities: [settings.downloadTranscodeQuality])
+                }
             }
 
             Section {

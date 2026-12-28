@@ -15,6 +15,7 @@ public final class NetworkMonitor: ObservableObject {
     /// incorrectly allow large downloads.
     @Published public private(set) var isWiFi = false
     @Published public private(set) var isConstrained = false
+    @Published public private(set) var isCellular = false
     public private(set) var interfaceType: NWInterface.InterfaceType?
 
     private let monitor = NWPathMonitor()
@@ -31,6 +32,17 @@ public final class NetworkMonitor: ObservableObject {
 
     deinit {
         monitor.cancel()
+    }
+
+    /// Whether the "On Cellular" streaming quality applies: on cellular, and on a personal
+    /// hotspot. `isExpensive` alone misses cellular plans that don't count as expensive, and
+    /// "not Wi‑Fi" would catch a VPN at home.
+    public var usesCellularQuality: Bool {
+        Self.evaluateUsesCellularQuality(isCellular: isCellular, isExpensive: isExpensive)
+    }
+
+    nonisolated static func evaluateUsesCellularQuality(isCellular: Bool, isExpensive: Bool) -> Bool {
+        isCellular || isExpensive
     }
 
     /// Wi‑Fi / Ethernet and not marked expensive or Low Data Mode constrained.
@@ -67,6 +79,8 @@ public final class NetworkMonitor: ObservableObject {
         if path.isExpensive != isExpensive { isExpensive = path.isExpensive }
         if path.isConstrained != isConstrained { isConstrained = path.isConstrained }
         if wifi != isWiFi { isWiFi = wifi }
+        let cellular = path.usesInterfaceType(.cellular)
+        if cellular != isCellular { isCellular = cellular }
         interfaceType = path.availableInterfaces.first?.type
     }
 }

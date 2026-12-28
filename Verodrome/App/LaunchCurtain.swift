@@ -79,7 +79,7 @@ private final class LaunchLogoView: UIView {
 
         /// Seconds until the logo is complete, with a moment to see it. The still one is
         /// complete from the start and only has to stay long enough not to flicker.
-        var shortest: Double { self == .still ? 0.4 : 1.15 }
+        var shortest: Double { self == .still ? 0.4 : 0.86 }
     }
 
     static let side: CGFloat = 144
@@ -113,19 +113,19 @@ private final class LaunchLogoView: UIView {
         hasStarted = true
         let now = CACurrentMediaTime()
         if entrance == .drawsItself {
-            raise(letter, at: now + 0.05)
-            pop(label, at: now + 0.25)
+            raise(letter, at: now + 0.04)
+            pop(label, at: now + 0.19)
             for (index, wave) in waves.enumerated() {
                 let isRing = index == waves.count - 1
                 draw(
                     wave, from: isRing ? 100 : 178, to: isRing ? 440 : 362,
-                    at: now + 0.28 + 0.08 * Double(index), duration: isRing ? 0.6 : 0.45
+                    at: now + 0.21 + 0.06 * Double(index), duration: isRing ? 0.45 : 0.34
                 )
             }
         } else {
-            for layer in waves + [label, letter] { fade(layer, at: now, duration: 0.3) }
+            for layer in waves + [label, letter] { fade(layer, at: now, duration: 0.23) }
         }
-        for (index, wave) in waves.enumerated() { pulse(wave, at: now + 1.3 + 0.13 * Double(index)) }
+        for (index, wave) in waves.enumerated() { pulse(wave, at: now + 1 + 0.13 * Double(index)) }
     }
 
     // MARK: - Movements
@@ -139,14 +139,14 @@ private final class LaunchLogoView: UIView {
         mask.position = CGPoint(x: Self.side / 2, y: Self.side)
         layer.mask = mask
         // The letter fills the lower half of the picture, up to a little above its foot.
-        add("transform.scale.y", from: 0.05, to: 0.52, to: mask, at: time, duration: 0.45, curve: .easeOut)
-        add("transform.translation.y", from: 8, to: 0, to: layer, at: time, duration: 0.45, curve: .easeOut)
-        fade(layer, at: time, duration: 0.15)
+        add("transform.scale.y", from: 0.05, to: 0.52, to: mask, at: time, duration: 0.34, curve: .easeOut)
+        add("transform.translation.y", from: 8, to: 0, to: layer, at: time, duration: 0.34, curve: .easeOut)
+        fade(layer, at: time, duration: 0.11)
     }
 
     private func pop(_ layer: CALayer, at time: CFTimeInterval) {
-        add("transform.scale", from: 0.6, to: 1, to: layer, at: time, duration: 0.4, curve: .overshoot)
-        fade(layer, at: time, duration: 0.2)
+        add("transform.scale", from: 0.6, to: 1, to: layer, at: time, duration: 0.3, curve: .overshoot)
+        fade(layer, at: time, duration: 0.15)
     }
 
     /// Uncovers an arc like the hand of a clock, between two angles in degrees.

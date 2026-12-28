@@ -50,7 +50,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     private var isStartingRadio = false
 
     /// Audio apps may stack at most 5 templates; pushing past that is rejected.
-    private static let templateDepthLimit = 5
+    static let templateDepthLimit = 5
 
     func scene(
         _ scene: UIScene,

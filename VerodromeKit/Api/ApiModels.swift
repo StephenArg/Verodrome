@@ -202,6 +202,7 @@ public enum ArtworkKind: String, Sendable, Codable {
 public enum StreamFormat: String, Sendable, Codable {
     case original
     case mp3
+    case aac
     case ogg
     case raw
 }

@@ -125,11 +125,22 @@ struct PlayerControlView: View {
     }
 
     /// Album / playlist / artist queues can restore original order. Shuffle All and a songs-list
-    /// tap still show the control: the former reshuffles, the latter starts Shuffle All.
+    /// tap still show the control: the former reshuffles, the latter shuffles its queue until
+    /// the next song plays and starts Shuffle All after that.
     private var showsShuffleControl: Bool {
         player.canShuffleQueue
             || shuffleAll.isShuffleLocked
-            || shuffleAll.shufflePlaysWholeLibrary
+            || shuffleAll.isSongsLibraryQueue
+    }
+
+    /// Shuffle is on and a tap draws a new batch, current track included, instead of
+    /// turning it off: a Shuffle All queue, or a shuffled songs-list queue that has moved
+    /// past the song that was tapped.
+    private var shuffleTapReshuffles: Bool {
+        shuffleAll.isShuffleLocked
+            || (shuffleAll.isSongsLibraryQueue
+                && !shuffleAll.shufflesSongsListInPlace
+                && player.shuffleMode == .on)
     }
 
     /// Ideal phone row: five controls with 36pt gaps. On a narrower iPad sheet or
@@ -259,17 +270,18 @@ struct PlayerControlView: View {
         // it plays, so there is nothing to turn shuffle off and go back to. The control
         // stays on; a tap reshuffles the whole pool (current track included) and plays
         // the dot → line → dot orbit. Full opacity, unlike the live-stream case: this
-        // state is accurate, not unavailable.
+        // state is accurate, not unavailable. A shuffled songs-list queue behaves the
+        // same once its next song has played.
         //
         // Any other queue switches on and off: the dot laps the glyph once and settles
         // underneath turning on, and laps back the other way and fades turning off.
         // That rides on the mode itself, so it plays however the mode was changed.
-        let isLocked = shuffleAll.isShuffleLocked
+        let reshuffles = shuffleTapReshuffles
         let isLiveStream = player.currentItem?.isLiveStream == true
-        let isOn = isLocked || player.shuffleMode == .on
-        // Spinner only for the first Shuffle All kickoff — a locked reshuffle keeps the
-        // accent icon so the orbit can play over it.
-        let showSpinner = shuffleAll.isStarting && !isLocked && !isShuffleOrbiting
+        let isOn = reshuffles || player.shuffleMode == .on
+        // Spinner only for the first Shuffle All kickoff — a reshuffle keeps the accent
+        // icon so the orbit can play over it.
+        let showSpinner = shuffleAll.isStarting && !reshuffles && !isShuffleOrbiting
         return Button(action: shuffleTapped) {
             ZStack {
                 VStack(spacing: statusDotSpacing) {
@@ -301,7 +313,7 @@ struct PlayerControlView: View {
         }
         .accessibilityLabel("Shuffle")
         .accessibilityHint(
-            isLocked
+            reshuffles
                 ? "Shuffling all songs; tap to reshuffle and replace the current track"
                 : ""
         )
@@ -309,33 +321,42 @@ struct PlayerControlView: View {
         .opacity(isLiveStream ? 0.35 : 1)
     }
 
-    /// Playing from the songs list queues only the rows around the track that was tapped,
-    /// so shuffling those would be a much smaller answer than the user is asking for.
-    /// Turning shuffle on there draws a fresh batch from the whole library and swaps the
-    /// queue for it — the playing track included.
+    /// A song tapped in the songs list is a request for that song, so shuffle reorders
+    /// what is queued behind it and can be turned back off. Once the next song has played,
+    /// a tap draws a fresh batch from the whole library and swaps the queue for it — the
+    /// playing track included.
     private func shuffleTapped() {
         if shuffleAll.isShuffleLocked {
             playShuffleLockedOrbit()
             Task { await shuffleAll.reshuffle() }
             return
         }
-        guard shuffleAll.shufflePlaysWholeLibrary, player.shuffleMode == .off else {
-            toggleShuffle()
+        guard shuffleAll.isSongsLibraryQueue else {
+            toggleShuffle(player.toggleShuffle)
             return
         }
+        if shuffleAll.shufflesSongsListInPlace {
+            toggleShuffle(player.toggleSongsListShuffle)
+            return
+        }
+        if shuffleTapReshuffles {
+            playShuffleLockedOrbit()
+        }
         Task {
-            // Backends with no random endpoint fall back to reordering what's queued.
-            if await shuffleAll.shuffleAll() == false {
-                toggleShuffle()
+            // Backends with no random endpoint fall back to reordering what's queued. The
+            // user may have started something else while the batch was loading.
+            if await shuffleAll.shuffleAll() == false,
+               shuffleAll.isSongsLibraryQueue, player.shuffleMode == .off {
+                toggleShuffle(player.toggleSongsListShuffle)
             }
         }
     }
 
     /// Ordinary on/off shuffle. The glyph and dot animate off the mode itself; this
     /// only adds the tap feedback, and only when the mode really changed.
-    private func toggleShuffle() {
+    private func toggleShuffle(_ toggle: () -> Void) {
         let before = player.shuffleMode
-        player.toggleShuffle()
+        toggle()
         if player.shuffleMode != before {
             Haptics.impact(.light)
         }

@@ -62,7 +62,7 @@ public extension PlayableFileCaching {
         quality == .original ? fileURL(forPlayableId: id, kind: kind) : nil
     }
 
-    /// True when any quality variant (original or MP3 bitrate) is on disk.
+    /// True when any quality variant (original or transcoded) is on disk.
     func hasPlayableFile(id: String, kind: PlayableRef.Kind) -> Bool {
         AudioTranscodeQuality.allCases.contains {
             fileURL(forPlayableId: id, kind: kind, quality: $0) != nil

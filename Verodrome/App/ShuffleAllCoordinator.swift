@@ -7,9 +7,9 @@ enum ShuffleContext {
     /// Seeded by `ShuffleAllCoordinator`, from the server's random endpoint or from the
     /// downloaded library. Either way the order is one the user can't get back.
     case shuffleAll
-    /// A slice of the songs library, played in order. The list queues only the rows
-    /// around the track that was tapped, so reordering those is a much smaller answer to
-    /// "shuffle" than the user is asking for.
+    /// A slice of the songs library, started by tapping a song in the list. Shuffle
+    /// reorders that slice around the tapped song until playback moves on from it, and
+    /// draws from the whole library after that.
     case songsLibrary
 }
 
@@ -37,9 +37,19 @@ final class ShuffleAllCoordinator: ObservableObject {
     /// order the server chose, so there is no original ordering to return to.
     var isShuffleLocked: Bool { context == .shuffleAll }
 
-    /// Turning shuffle on should draw a fresh batch from the whole library and swap the
-    /// queue for it, rather than reordering the handful of rows the list queued.
-    var shufflePlaysWholeLibrary: Bool { context == .songsLibrary }
+    /// The queue came from tapping a song in the songs list.
+    var isSongsLibraryQueue: Bool { context == .songsLibrary }
+
+    /// Shuffle reorders the songs-list queue and leaves the playing track alone, and can
+    /// be turned back off. Only while the tapped song is still the one playing: once
+    /// another has played, a tap swaps the queue for a fresh batch from the whole library.
+    var shufflesSongsListInPlace: Bool {
+        context == .songsLibrary && !songsListMovedOn && playingEntryId == seedEntryId
+    }
+
+    /// Set once anything but the tapped song has played, and kept if the user steps back
+    /// to it.
+    @Published private var songsListMovedOn = false
 
     private weak var player: PlayerViewModel?
     /// Nil once the walk is finished, or when the queue didn't come from one.
@@ -74,7 +84,7 @@ final class ShuffleAllCoordinator: ObservableObject {
     }
 
     /// Records that the player is starting on the songs library, so a later tap on
-    /// shuffle knows it can reach for the whole thing.
+    /// shuffle knows whether to reorder the queue or reach for the whole library.
     func trackSongsLibrary(seededBy item: QueueItem) {
         session = nil
         shuffleAllIsDownloaded = false
@@ -205,6 +215,7 @@ final class ShuffleAllCoordinator: ObservableObject {
     private func begin(_ context: ShuffleContext, seedEntryId: UUID) {
         self.context = context
         self.seedEntryId = seedEntryId
+        songsListMovedOn = false
         contextGeneration = nil
         generationAtBegin = player?.contextGeneration
         // Keep the player's rearrange flag aligned with the session: the queue screen
@@ -222,7 +233,19 @@ final class ShuffleAllCoordinator: ObservableObject {
         contextGeneration = nil
         generationAtBegin = nil
         seedEntryId = nil
+        songsListMovedOn = false
         shuffleAllIsDownloaded = false
+    }
+
+    private var playingEntryId: UUID? {
+        guard let player, player.queue.indices.contains(player.currentIndex) else { return nil }
+        return player.queue[player.currentIndex].entryId
+    }
+
+    private func noteSongsListProgress() {
+        guard context == .songsLibrary, !songsListMovedOn,
+              let playingEntryId, playingEntryId != seedEntryId else { return }
+        songsListMovedOn = true
     }
 
     /// Follows the player between contexts, and tops the queue up while it's still ours.
@@ -246,6 +269,7 @@ final class ShuffleAllCoordinator: ObservableObject {
                 return
             }
             contextGeneration = player.contextGeneration
+            noteSongsListProgress()
             topUpIfNeeded(player)
             return
         }
@@ -254,6 +278,7 @@ final class ShuffleAllCoordinator: ObservableObject {
             return
         }
 
+        noteSongsListProgress()
         topUpIfNeeded(player)
     }
 

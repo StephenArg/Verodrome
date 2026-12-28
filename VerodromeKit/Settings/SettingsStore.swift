@@ -57,6 +57,10 @@ public final class SettingsStore: ObservableObject {
     @Published public var combinesFavoriteAndPlaylists: Bool = false
     /// The logo draws itself while the app opens. Off shows it as a still image.
     @Published public var launchAnimationEnabled: Bool = true
+    /// Full-screen views an iPhone shows while it plays and is left alone.
+    @Published public var listeningScreens: ListeningScreenSettings = .default
+    /// The full-screen player's bottom row and song details.
+    @Published public var playerLayout: PlayerLayoutSettings = .default
     /// Hold skip jumps by `miniSkipInterval` instead of changing playback speed.
     @Published public var miniSkipEnabled: Bool = true
     @Published public var miniSkipInterval: MiniSkipInterval = .default
@@ -123,6 +127,8 @@ public final class SettingsStore: ObservableObject {
         var highlightExplicitLyrics: Bool
         var combinesFavoriteAndPlaylists: Bool
         var launchAnimationEnabled: Bool
+        var listeningScreens: ListeningScreenSettings
+        var playerLayout: PlayerLayoutSettings
         var miniSkipEnabled: Bool
         var miniSkipInterval: MiniSkipInterval
         var carPlayMiniSkipEnabled: Bool
@@ -183,6 +189,8 @@ public final class SettingsStore: ObservableObject {
             highlightExplicitLyrics: Bool,
             combinesFavoriteAndPlaylists: Bool,
             launchAnimationEnabled: Bool,
+            listeningScreens: ListeningScreenSettings,
+            playerLayout: PlayerLayoutSettings,
             miniSkipEnabled: Bool,
             miniSkipInterval: MiniSkipInterval,
             carPlayMiniSkipEnabled: Bool,
@@ -242,6 +250,8 @@ public final class SettingsStore: ObservableObject {
             self.highlightExplicitLyrics = highlightExplicitLyrics
             self.combinesFavoriteAndPlaylists = combinesFavoriteAndPlaylists
             self.launchAnimationEnabled = launchAnimationEnabled
+            self.listeningScreens = listeningScreens
+            self.playerLayout = playerLayout
             self.miniSkipEnabled = miniSkipEnabled
             self.miniSkipInterval = miniSkipInterval
             self.carPlayMiniSkipEnabled = carPlayMiniSkipEnabled
@@ -303,6 +313,8 @@ public final class SettingsStore: ObservableObject {
             case highlightExplicitLyrics
             case combinesFavoriteAndPlaylists
             case launchAnimationEnabled
+            case listeningScreens
+            case playerLayout
             case miniSkipEnabled
             case miniSkipInterval
             case carPlayMiniSkipEnabled
@@ -370,6 +382,9 @@ public final class SettingsStore: ObservableObject {
             highlightExplicitLyrics = try c.decodeIfPresent(Bool.self, forKey: .highlightExplicitLyrics) ?? false
             combinesFavoriteAndPlaylists = try c.decodeIfPresent(Bool.self, forKey: .combinesFavoriteAndPlaylists) ?? false
             launchAnimationEnabled = try c.decodeIfPresent(Bool.self, forKey: .launchAnimationEnabled) ?? true
+            listeningScreens = try c.decodeIfPresent(ListeningScreenSettings.self, forKey: .listeningScreens) ?? .default
+            playerLayout = try c.decodeIfPresent(PlayerLayoutSettings.self, forKey: .playerLayout)
+                ?? .standard(combinesFavoriteAndPlaylists: combinesFavoriteAndPlaylists)
             miniSkipEnabled = try c.decodeIfPresent(Bool.self, forKey: .miniSkipEnabled) ?? true
             miniSkipInterval = try c.decodeIfPresent(MiniSkipInterval.self, forKey: .miniSkipInterval) ?? .default
             carPlayMiniSkipEnabled = try c.decodeIfPresent(Bool.self, forKey: .carPlayMiniSkipEnabled) ?? false
@@ -454,6 +469,8 @@ public final class SettingsStore: ObservableObject {
             try c.encode(highlightExplicitLyrics, forKey: .highlightExplicitLyrics)
             try c.encode(combinesFavoriteAndPlaylists, forKey: .combinesFavoriteAndPlaylists)
             try c.encode(launchAnimationEnabled, forKey: .launchAnimationEnabled)
+            try c.encode(listeningScreens, forKey: .listeningScreens)
+            try c.encode(playerLayout, forKey: .playerLayout)
             try c.encode(miniSkipEnabled, forKey: .miniSkipEnabled)
             try c.encode(miniSkipInterval, forKey: .miniSkipInterval)
             try c.encode(carPlayMiniSkipEnabled, forKey: .carPlayMiniSkipEnabled)
@@ -517,6 +534,14 @@ public final class SettingsStore: ObservableObject {
         save()
     }
 
+    /// Combines the heart and the + or splits them up, and swaps Add to Playlist and the
+    /// sleep timer in the player's bottom row to match.
+    public func setCombinesFavoriteAndPlaylists(_ isCombined: Bool) {
+        guard isCombined != combinesFavoriteAndPlaylists else { return }
+        combinesFavoriteAndPlaylists = isCombined
+        playerLayout.setCombined(isCombined)
+    }
+
     public func save() {
         let snapshot = Snapshot(
             themePreference: themePreference,
@@ -543,6 +568,8 @@ public final class SettingsStore: ObservableObject {
             highlightExplicitLyrics: highlightExplicitLyrics,
             combinesFavoriteAndPlaylists: combinesFavoriteAndPlaylists,
             launchAnimationEnabled: launchAnimationEnabled,
+            listeningScreens: listeningScreens,
+            playerLayout: playerLayout,
             miniSkipEnabled: miniSkipEnabled,
             miniSkipInterval: miniSkipInterval,
             carPlayMiniSkipEnabled: carPlayMiniSkipEnabled,
@@ -765,6 +792,8 @@ public final class SettingsStore: ObservableObject {
             highlightExplicitLyrics = snapshot.highlightExplicitLyrics
             combinesFavoriteAndPlaylists = snapshot.combinesFavoriteAndPlaylists
             launchAnimationEnabled = snapshot.launchAnimationEnabled
+            listeningScreens = snapshot.listeningScreens
+            playerLayout = snapshot.playerLayout
             miniSkipEnabled = snapshot.miniSkipEnabled
             miniSkipInterval = snapshot.miniSkipInterval
             carPlayMiniSkipEnabled = snapshot.carPlayMiniSkipEnabled

@@ -467,15 +467,34 @@ public final class SubsonicServerApi: @unchecked Sendable {
     public func streamURL(for songId: String, maxBitrate: Int?, format: StreamFormat?) -> URL? {
         var params: [String: String] = ["id": songIdForRequest(songId)]
         if let maxBitrate { params["maxBitRate"] = String(maxBitrate) }
-        if let format { params["format"] = format.rawValue }
+        if let format { params["format"] = formatName(format) }
         return try? buildURL(method: "stream", parameters: params)
     }
 
     public func downloadURL(for songId: String, maxBitrate: Int? = nil, format: StreamFormat? = nil) -> URL? {
+        // In this API `download` always sends the original. Navidrome converts there as
+        // well; on the other servers only `stream` does.
+        if format != nil, !isProduct("navidrome") {
+            return streamURL(for: songId, maxBitrate: maxBitrate, format: format)
+        }
         var params: [String: String] = ["id": songIdForRequest(songId)]
-        if let maxBitrate { params["maxBitRate"] = String(maxBitrate) }
-        if let format { params["format"] = format.rawValue }
+        if let maxBitrate {
+            params["maxBitRate"] = String(maxBitrate)
+            // Navidrome reads only this name here, and without it converts at its own
+            // default (192 kbps for MP3) whatever quality was chosen.
+            params["bitrate"] = String(maxBitrate)
+        }
+        if let format { params["format"] = formatName(format) }
         return try? buildURL(method: "download", parameters: params)
+    }
+
+    /// Ampache, which speaks this API too, only knows AAC by its file extension.
+    private func formatName(_ format: StreamFormat) -> String {
+        format == .aac && isProduct("ampache") ? "m4a" : format.rawValue
+    }
+
+    private func isProduct(_ name: String) -> Bool {
+        productName?.lowercased().contains(name) == true
     }
 
     /// `getSong` is deliberately *not* rewritten: the canonical-ID probe must see the

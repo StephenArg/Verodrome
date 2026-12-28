@@ -11,18 +11,18 @@ struct NowPlayingSettingsView: View {
     var body: some View {
         Form {
             Section {
-                Toggle("Show Rating Stars", isOn: $settings.showRatingStars)
-                    .onChange(of: settings.showRatingStars) { _, _ in settings.save() }
-                Toggle("Show Song Info", isOn: $settings.showSongInfo)
-                    .onChange(of: settings.showSongInfo) { _, _ in settings.save() }
+                NavigationLink("Customize Player") { PlayerEditorView() }
             } header: {
-                Text("Under the Artwork")
+                Text("Buttons and Details")
             } footer: {
-                Text("Both are also on the full-screen player's long-press menu.")
+                Text("Reorder or hide the buttons in the full-screen player's bottom row, and choose whether the heart, rating stars, song info and other details show.")
             }
 
             Section {
-                Toggle("Combine Heart and + Buttons", isOn: $settings.combinesFavoriteAndPlaylists)
+                Toggle("Combine Heart and + Buttons", isOn: Binding(
+                    get: { settings.combinesFavoriteAndPlaylists },
+                    set: { settings.setCombinesFavoriteAndPlaylists($0) }
+                ))
                     .onChange(of: settings.combinesFavoriteAndPlaylists) { _, _ in settings.save() }
             } header: {
                 Text("Favorites and Playlists")
@@ -77,6 +77,16 @@ struct NowPlayingSettingsView: View {
                 Text(visualizerFooter)
             }
             .onChange(of: settings.visualizer) { _, _ in settings.save() }
+
+            if UIDevice.current.userInterfaceIdiom == .phone {
+                Section {
+                    NavigationLink { ListeningScreenSettingsView() } label: {
+                        LabeledContent("Listening Screens", value: settings.listeningScreens.isEnabled ? "On" : "Off")
+                    }
+                } footer: {
+                    Text("Full-screen views with the song and the time, for when music plays and you leave your iPhone alone or turn it sideways.")
+                }
+            }
 
             Section {
                 Toggle("Mini Skips", isOn: $settings.miniSkipEnabled)

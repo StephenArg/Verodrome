@@ -73,7 +73,7 @@ public actor DownloadManager: DownloadManaging {
         force: Bool = false
     ) async {
         if isOffline { return }
-        // Must match `downloadOne`'s storage key: lossy tracks requested as MP3 still
+        // Must match `downloadOne`'s storage key: lossy tracks requested as MP3 or AAC still
         // land under `.original`. Checking the setting quality alone re-downloads the
         // whole keep window on every queue advance.
         let storedQuality = await storageQuality(for: playableId, kind: kind, reason: reason)
@@ -196,15 +196,16 @@ public actor DownloadManager: DownloadManaging {
             let quality = await downloadQuality(for: requestedReason)
             let contentType = await songContentType(for: id, kind: kind)
             let resolved = AudioTranscodeResolver.resolve(quality: quality, contentType: contentType)
-            let remote = try await urlProvider.downloadURL(
-                forPlayableId: id,
-                maxBitrate: resolved.maxBitRate,
-                format: resolved.format ?? .original
-            )
             let session = ProgressDownloadSession()
             sessions[id] = session
             defer { sessions[id] = nil }
-            let tempURL = try await session.download(from: remote) { progress in
+            let download = try await TranscodeDownload.fetch(
+                id: id,
+                maxBitrate: resolved.maxBitRate,
+                format: resolved.format ?? .original,
+                from: urlProvider,
+                session: session
+            ) { progress in
                 guard reportsProgress else { return }
                 Task { @MainActor in
                     DownloadCenter.shared.update(playableId: id, progress: progress)
@@ -215,14 +216,11 @@ public actor DownloadManager: DownloadManaging {
             let reason = inFlight[id] ?? requestedReason
             // Store under the quality that was actually fetched so playback can seek
             // the matching local file without hitting the live stream again.
-            let storedQuality = AudioTranscodeResolver.storageQuality(
-                requested: quality,
-                contentType: contentType
-            )
+            let storedQuality = download.quality
             _ = try cache.storePlayable(
                 id: id,
                 kind: kind,
-                from: tempURL,
+                from: download.file,
                 reason: reason,
                 quality: storedQuality
             )
@@ -276,11 +274,9 @@ public actor DownloadManager: DownloadManaging {
             let store = SettingsStore.shared
             // Queue prefetch should match what playback will ask for, so seeks hit disk.
             if reason == .queuePrefetch {
-                return NetworkMonitor.shared.isExpensive
-                    ? store.streamingQualityCellular
-                    : store.streamingQualityWifi
+                return store.currentStreamingQuality
             }
-            return store.downloadTranscodeQuality
+            return AACSupport.shared.usable(store.downloadTranscodeQuality)
         }
     }
 

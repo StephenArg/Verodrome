@@ -465,12 +465,22 @@ public enum StreamFormatPreference: String, Codable, CaseIterable, Sendable {
     }
 }
 
-/// Server-side MP3 transcoding quality for lossless sources (FLAC, WAV, …).
+/// Server-side transcoding quality for lossless sources (FLAC, WAV, …).
 public enum AudioTranscodeQuality: String, Codable, CaseIterable, Sendable, Identifiable {
     case original
     case mp3_320
     case mp3_256
     case mp3_192
+    case aac_256
+    case aac_192
+    case aac_128
+    /// Only stands in for `aac_128` on a server that can't make AAC.
+    case mp3_128
+
+    /// What settings offer.
+    public static let choices: [AudioTranscodeQuality] = [
+        .original, .mp3_320, .mp3_256, .mp3_192, .aac_256, .aac_192, .aac_128,
+    ]
 
     public var id: String { rawValue }
 
@@ -480,6 +490,10 @@ public enum AudioTranscodeQuality: String, Codable, CaseIterable, Sendable, Iden
         case .mp3_320: "MP3 320 kbps"
         case .mp3_256: "MP3 256 kbps"
         case .mp3_192: "MP3 192 kbps"
+        case .mp3_128: "MP3 128 kbps"
+        case .aac_256: "AAC 256 kbps"
+        case .aac_192: "AAC 192 kbps"
+        case .aac_128: "AAC 128 kbps"
         }
     }
 
@@ -488,38 +502,63 @@ public enum AudioTranscodeQuality: String, Codable, CaseIterable, Sendable, Iden
         switch self {
         case .original: nil
         case .mp3_320: 320
-        case .mp3_256: 256
-        case .mp3_192: 192
+        case .mp3_256, .aac_256: 256
+        case .mp3_192, .aac_192: 192
+        case .mp3_128, .aac_128: 128
         }
     }
 
     public var streamFormat: StreamFormat? {
         switch self {
         case .original: nil
-        case .mp3_320, .mp3_256, .mp3_192: .mp3
+        case .mp3_320, .mp3_256, .mp3_192, .mp3_128: .mp3
+        case .aac_256, .aac_192, .aac_128: .aac
         }
     }
 
-    /// On-disk name suffix so original and MP3 variants can coexist in the playable cache.
+    public var isAAC: Bool { streamFormat == .aac }
+
+    /// What to ask for instead when the server can't make AAC. Itself for the others.
+    public var withoutAAC: AudioTranscodeQuality {
+        switch self {
+        case .aac_256: .mp3_256
+        case .aac_192: .mp3_192
+        case .aac_128: .mp3_128
+        case .original, .mp3_320, .mp3_256, .mp3_192, .mp3_128: self
+        }
+    }
+
+    /// Every quality, the ones that sound best first.
+    static let bestFirst: [AudioTranscodeQuality] = [
+        .original, .mp3_320, .aac_256, .mp3_256, .aac_192, .mp3_192, .aac_128, .mp3_128,
+    ]
+
+    /// Whether a file of this quality will do where `other` is asked for.
+    func isAtLeast(_ other: AudioTranscodeQuality) -> Bool {
+        (maxBitRate ?? .max) >= (other.maxBitRate ?? .max)
+    }
+
+    /// On-disk name suffix so the original and its variants can coexist in the playable cache.
     public var cacheFileName: String? {
         switch self {
         case .original: nil
         case .mp3_320: "mp3.320"
         case .mp3_256: "mp3.256"
         case .mp3_192: "mp3.192"
+        case .mp3_128: "mp3.128"
+        case .aac_256: "aac.256"
+        case .aac_192: "aac.192"
+        case .aac_128: "aac.128"
         }
     }
 
     public static func from(format: StreamFormat, maxBitrate: Int?) -> AudioTranscodeQuality {
-        guard format == .mp3, let maxBitrate else { return .original }
+        guard format == .mp3 || format == .aac, let maxBitrate else { return .original }
         switch maxBitrate {
-        case 320: return .mp3_320
-        case 256: return .mp3_256
-        case 192: return .mp3_192
-        default:
-            if maxBitrate >= 288 { return .mp3_320 }
-            if maxBitrate >= 224 { return .mp3_256 }
-            return .mp3_192
+        case 288...: return format == .aac ? .aac_256 : .mp3_320
+        case 224...: return format == .aac ? .aac_256 : .mp3_256
+        case 160...: return format == .aac ? .aac_192 : .mp3_192
+        default: return format == .aac ? .aac_128 : .mp3_128
         }
     }
 
@@ -558,7 +597,7 @@ public enum AudioTranscodeResolver {
         matches(contentType, tokens: lossyTokens)
     }
 
-    /// Returns API params when the user chose an MP3 quality.
+    /// Returns API params when the user chose an MP3 or AAC quality.
     ///
     /// Known lossy sources are left alone so we do not re-encode MP3/AAC/Opus.
     /// Lossless *and* unknown formats (missing library metadata) request a transcode —
@@ -573,7 +612,7 @@ public enum AudioTranscodeResolver {
     }
 
     /// On-disk quality key for a completed transfer. Lossy sources (and `.original`)
-    /// land under `.original`; only an actual MP3 request uses the bitrate suffix.
+    /// land under `.original`; only an actual MP3 or AAC request uses the bitrate suffix.
     public static func storageQuality(
         requested: AudioTranscodeQuality,
         contentType: String?

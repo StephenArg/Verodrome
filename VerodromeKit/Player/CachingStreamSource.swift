@@ -14,6 +14,11 @@ import Foundation
 /// entry there ends by clearing the engine's buffer; feeding from any other queue let the
 /// first bytes (or a whole short file) land before that reset and vanish, header and all.
 ///
+/// Given a `fallbackURL`, the main one is an AAC request. Its response is reduced to plain
+/// AAC on the way in. If the server sends anything else, or an M4A whose audio only comes
+/// once the whole song is converted, the fallback (the same song as MP3) takes over before
+/// the engine has seen a byte.
+///
 /// Seeking is not served here. A seek before the download finishes waits for the whole
 /// file and then plays the cached copy (see `BackendAudioPlayer.seekTranscodeStream`), so
 /// the source never needs the byte length that transcoded responses usually omit.
@@ -44,6 +49,14 @@ final class CachingStreamSource: NSObject, CoreAudioStreamSource, URLSessionData
     private static let readChunk = 64 * 1024
 
     private let url: URL
+    private let fallbackURL: URL?
+    /// Called once, off the main thread, when the fallback's audio starts to arrive.
+    private let onFallback: (@Sendable (AACSupport.Finding) -> Void)?
+    /// How long an M4A may take to get to its audio once it has started to arrive.
+    static let patience: TimeInterval = 1.5
+    /// How long any AAC request may take to bring audio. Longer, since the connection may be
+    /// what is slow, and that is no better for MP3.
+    static let longestWait: TimeInterval = 5
     private let fileURL: URL
     private let networkQueue: OperationQueue
     private let configuration: URLSessionConfiguration
@@ -54,9 +67,22 @@ final class CachingStreamSource: NSObject, CoreAudioStreamSource, URLSessionData
     /// Overridden by tests to serve canned responses.
     nonisolated(unsafe) static var sessionConfiguration: URLSessionConfiguration = .default
 
+    /// Set while an AAC response is being read. Only touched on `networkQueue`.
+    private var unwrapper: AACUnwrapper?
+    private var isTimingM4A = false
+    private var retries = 0
+
     private let fallbackFileType: AudioFileTypeID
     private let lock = NSLock()
     // Guarded by `lock`.
+    /// The request whose callbacks count. The one a fallback replaced is still winding down.
+    private var currentTask: URLSessionTask?
+    /// Counts the requests, so that a delayed step can tell its own has been replaced.
+    private var requestCount = 0
+    private var hasFallenBack = false
+    /// Why it did, until that has been reported.
+    private var unreported: AACSupport.Finding?
+    private var isCancelled = false
     private var responseFileType: AudioFileTypeID?
     private var written = 0
     private var expectedLength = 0
@@ -75,11 +101,16 @@ final class CachingStreamSource: NSObject, CoreAudioStreamSource, URLSessionData
     /// - Parameter feedQueue: the engine's `sourceQueue`.
     init(
         url: URL,
+        fallbackURL: URL? = nil,
         feedQueue: DispatchQueue,
         audioFileHint: AudioFileTypeID = kAudioFileMP3Type,
-        configuration: URLSessionConfiguration = CachingStreamSource.sessionConfiguration
+        configuration: URLSessionConfiguration = CachingStreamSource.sessionConfiguration,
+        onFallback: (@Sendable (AACSupport.Finding) -> Void)? = nil
     ) {
         self.url = url
+        self.fallbackURL = fallbackURL
+        self.onFallback = onFallback
+        unwrapper = fallbackURL == nil ? nil : AACUnwrapper()
         self.underlyingQueue = feedQueue
         self.configuration = configuration
         self.fallbackFileType = audioFileHint
@@ -105,7 +136,74 @@ final class CachingStreamSource: NSObject, CoreAudioStreamSource, URLSessionData
         readHandle = reader
         let session = URLSession(configuration: configuration, delegate: self, delegateQueue: networkQueue)
         self.session = session
-        session.dataTask(with: url).resume()
+        request(url)
+    }
+
+    /// True once the MP3 fallback is what is playing and downloading.
+    var servesFallback: Bool { lock.withLock { hasFallenBack } }
+
+    /// Drops the AAC request and starts the MP3 one. False when there is none to start, and
+    /// the failure is final.
+    private func fallBack(because finding: AACSupport.Finding = .refuses) -> Bool {
+        guard let fallbackURL, unwrapper != nil else { return false }
+        unwrapper = nil
+        retries = 0
+        lock.withLock {
+            hasFallenBack = true
+            unreported = finding
+        }
+        request(fallbackURL)
+        return true
+    }
+
+    /// Starts a request, in place of the current one if there is one.
+    private func request(_ url: URL) {
+        lock.lock()
+        // A session can't take new requests once cancelled, so both happen under the lock.
+        guard !isCancelled, let session else {
+            lock.unlock()
+            return
+        }
+        let replaced = currentTask
+        let task = session.dataTask(with: url)
+        currentTask = task
+        requestCount += 1
+        responseFileType = nil
+        expectedLength = 0
+        lock.unlock()
+        replaced?.cancel()
+        task.resume()
+        if fallbackURL != nil, url == self.url { expectAudio(within: Self.longestWait) }
+    }
+
+    /// Runs `work` on the network queue unless the request has been replaced by then.
+    private func later(_ delay: TimeInterval, _ work: @escaping @Sendable (CachingStreamSource) -> Void) {
+        let request = lock.withLock { requestCount }
+        DispatchQueue.global().asyncAfter(deadline: .now() + delay) { [weak self] in
+            self?.networkQueue.addOperation { [weak self] in
+                guard let self, self.lock.withLock({ self.requestCount == request && !self.isDownloadDone })
+                else { return }
+                work(self)
+            }
+        }
+    }
+
+    private func timeM4A() {
+        guard unwrapper != nil, !isTimingM4A else { return }
+        isTimingM4A = true
+        expectAudio(within: Self.patience)
+    }
+
+    /// MP3 takes over from AAC if there is still nothing to play by then.
+    private func expectAudio(within limit: TimeInterval) {
+        later(limit) { source in
+            guard source.lock.withLock({ source.written == 0 }) else { return }
+            _ = source.fallBack(because: .late)
+        }
+    }
+
+    private func isCurrent(_ task: URLSessionTask) -> Bool {
+        lock.withLock { currentTask === task }
     }
 
     /// The finished download, ready to move into the cache. Throws if the transfer fails
@@ -227,6 +325,7 @@ final class CachingStreamSource: NSObject, CoreAudioStreamSource, URLSessionData
     private func cancelDownload() {
         lock.lock()
         let done = isDownloadDone
+        if !done { isCancelled = true }
         lock.unlock()
         guard !done else { return }
         session?.invalidateAndCancel()
@@ -264,11 +363,32 @@ final class CachingStreamSource: NSObject, CoreAudioStreamSource, URLSessionData
         didReceive response: URLResponse,
         completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
     ) {
-        let http = response as? HTTPURLResponse
+        guard isCurrent(dataTask) else {
+            completionHandler(.cancel)
+            return
+        }
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 200
         let mime = response.mimeType?.lowercased() ?? ""
+        // Ampache turns down a second request for a song within moments of the first, which
+        // the fallback is, and says when to come back.
+        if retries < ServerBusy.maxRetries, let delay = ServerBusy.shortDelay(in: response),
+           let url = dataTask.originalRequest?.url {
+            retries += 1
+            later(delay) { $0.request(url) }
+            // The end of this request is not the end of the download.
+            lock.withLock { currentTask = nil }
+            completionHandler(.cancel)
+            return
+        }
+        // A busy server says nothing about AAC, and has no room for a second request.
+        if unwrapper != nil, status != 429, status != 503,
+           !(200..<300).contains(status) || AACUnwrapper.rulesOut(mimeType: mime), fallBack() {
+            completionHandler(.cancel)
+            return
+        }
         // Subsonic servers report failures as an XML / JSON body; caching that as audio
         // would poison the track until the cache is cleared.
-        guard (200..<300).contains(http?.statusCode ?? 200),
+        guard (200..<300).contains(status),
               !mime.contains("xml"), !mime.contains("json"), !mime.hasPrefix("text/")
         else {
             completionHandler(.cancel)
@@ -281,6 +401,7 @@ final class CachingStreamSource: NSObject, CoreAudioStreamSource, URLSessionData
             }
             responseFileType = Self.fileType(forMimeType: mime)
         }
+        if responseFileType == kAudioFileM4AType { timeM4A() }
         completionHandler(.allow)
     }
 
@@ -297,18 +418,45 @@ final class CachingStreamSource: NSObject, CoreAudioStreamSource, URLSessionData
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        guard isCurrent(dataTask) else { return }
+        var audio = data
         do {
-            try writeHandle?.write(contentsOf: data)
+            if unwrapper != nil {
+                audio = try unwrapper?.read(data) ?? data
+                guard !audio.isEmpty else {
+                    if unwrapper?.isRewriting == true { timeM4A() }
+                    return
+                }
+            }
+            try writeHandle?.write(contentsOf: audio)
         } catch {
+            if error is AACUnwrapper.NotAAC, fallBack() { return }
             dataTask.cancel()
             finishDownload(with: error)
             return
         }
-        lock.withLock { written += data.count }
+        lock.lock()
+        if let unwrapper {
+            responseFileType = kAudioFileAAC_ADTSType
+            if unwrapper.isRewriting { expectedLength = 0 }
+        }
+        written += audio.count
+        let finding = unreported
+        unreported = nil
+        lock.unlock()
+        if let finding { onFallback?(finding) }
         scheduleFeed()
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        guard isCurrent(task) else { return }
+        if error == nil, let unwrapper {
+            do {
+                try unwrapper.finish()
+            } catch {
+                if fallBack() { return }
+            }
+        }
         finishDownload(with: error)
     }
 

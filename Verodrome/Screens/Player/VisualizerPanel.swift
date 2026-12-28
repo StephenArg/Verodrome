@@ -109,7 +109,7 @@ struct VisualizerPanel: View {
 
 /// The moving part of the panel. `Animatable`, so a change of cover color is drawn as a
 /// fade even while playback is paused and nothing else is redrawing.
-private struct VisualizerCanvas: View, Animatable {
+struct VisualizerCanvas: View, Animatable {
     let style: VisualizerStyle
     let palette: VisualizerPalette
     var coverColor: ArtworkHighlight

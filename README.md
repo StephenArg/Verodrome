@@ -42,7 +42,9 @@ Verodrome is a native iPhone, iPad and CarPlay music player for your self-hosted
 - **Sleep timer**, up to 23 h 59 m.
 - **10-band equalizer** (32 Hz – 16 kHz).
 - **Gapless playback**, **crossfade** with an adjustable length, and **Replay Gain**.
-- An optional background that **takes its colors from the album art**. Rating stars and song info can be shown or hidden.
+- An optional background that **takes its colors from the album art**.
+- **Customize Player**: reorder or hide the buttons in the bottom row, and show or hide the heart, rating stars, song info, artist, album title and icons. Fewer buttons are drawn larger.
+- **Listening screens** (iPhone, on by default): leave the full-screen player alone while music plays, or turn the phone sideways, and a full-screen view takes over. Five to choose from (cover, clock, turning record, sound animation and drifting colors), each with an upright and a sideways layout. Pick one, or let several take turns.
 - Favorite, rate, add to playlist, start a radio, share, or go to the album or artist straight from the player.
 - **Combined heart and + button** (off by default): one tap makes the song a favorite, and the next opens your playlists with the heart beside them. The sleep timer gets a button of its own.
 - AirPlay and audio output picker.
@@ -81,7 +83,7 @@ Verodrome is a native iPhone, iPad and CarPlay music player for your self-hosted
 - **Download** songs, albums and playlists for offline listening, over Wi-Fi only or any connection. Waiting downloads can be started over cellular with **Download Now**.
 - **Auto-download Newest** downloads the latest additions to your library to the device.
 - **Smart queue prefetch** caches the songs before and after the one playing, so skips start instantly. You choose how many songs ahead and behind, and the cache limit (250 MB – 20 GB, or unlimited).
-- **Transcode lossless** (FLAC, WAV…) to MP3 at 320, 256 or 192 kbps, with separate settings for Wi-Fi and cellular. This needs server-side transcoding (for example ffmpeg on Navidrome).
+- **Transcode lossless** (FLAC, WAV…) to MP3 at 320, 256 or 192 kbps or AAC at 256, 192 or 128 kbps, with separate settings for Wi-Fi, cellular and downloads. This needs server-side transcoding (for example ffmpeg on Navidrome). A server that can't make AAC sends MP3 instead.
 - Cover art is cached and can be downloaded with your music.
 - **Offline Mode** plays only what's on the device and makes no network requests. Plays and library edits made offline are sent when you reconnect.
 - The Storage and Downloads screens show how much space each kind of data uses, with buttons to clear downloads, cached audio and artwork.
@@ -99,7 +101,8 @@ Verodrome is a native iPhone, iPad and CarPlay music player for your self-hosted
 
 ### CarPlay
 
-- Home, Recents, Search and Library tabs, with Shuffle All, Playlists, Artists, Favorites, Downloads, Podcasts, Recently Added and Recently Played.
+- Home, Recents, Search and Library tabs, with Shuffle All, Playlists, Artists, Albums, Songs, Genres, Favorites, Downloads, Podcasts, Recently Added and Recently Played.
+- An A–Z index beside long lists. In a large library, each letter also opens a list of its own.
 - Now Playing buttons for favorite, add to playlist, radio, shuffle, and repeat or repeat one.
 - Hold Next or Previous for Mini Skips, or for double and half speed.
 

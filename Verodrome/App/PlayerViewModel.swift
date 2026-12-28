@@ -138,6 +138,8 @@ final class PlayerViewModel: ObservableObject {
     @Published var equalizerBands: [Float] = Array(repeating: 0, count: 10)
     @Published var equalizerEnabled = false
     @Published var isOfflineMode = false
+    /// What the current song is really playing as. Nil while nothing is loaded.
+    @Published private(set) var playingQuality: AudioTranscodeQuality?
     /// Sticky playback speed for the current queue context (`1` = normal).
     @Published private(set) var playbackSpeed: Float = 1
     /// True while Random mode rolls a per-track rate from `PlaybackSpeed.randomOptions`.
@@ -190,6 +192,7 @@ final class PlayerViewModel: ObservableObject {
         impl.$sessionPlaybackRate.receive(on: DispatchQueue.main).assign(to: &$playbackSpeed)
         impl.$isRandomPlaybackSpeed.receive(on: DispatchQueue.main).assign(to: &$isRandomPlaybackSpeed)
         impl.$sleepTimerDeadline.receive(on: DispatchQueue.main).assign(to: &$sleepTimerDeadline)
+        impl.$playingQuality.receive(on: DispatchQueue.main).assign(to: &$playingQuality)
         impl.$isLoadingTrack.receive(on: DispatchQueue.main).sink { loading in
             TrackLoadingIndicator.shared.setLoading(loading)
         }.store(in: &cancellables)
@@ -623,6 +626,17 @@ final class PlayerViewModel: ObservableObject {
     func toggleShuffle() {
         guard canShuffleQueue else { return }
         facade?.toggleShuffle()
+        syncAfterShuffleToggle()
+    }
+
+    /// Shuffles the songs-list queue around the playing track, or restores list order.
+    /// `ShuffleAllCoordinator` decides when a tap means this rather than a fresh batch.
+    func toggleSongsListShuffle() {
+        facade?.toggleSongsListShuffle()
+        syncAfterShuffleToggle()
+    }
+
+    private func syncAfterShuffleToggle() {
         shuffleMode = facade?.shuffleMode ?? shuffleMode
         syncQueue()
         // Title / artwork follow `currentItem`, while the queue highlight follows
@@ -664,10 +678,15 @@ final class PlayerViewModel: ObservableObject {
         SettingsStore.shared.saveUserSettings(user)
     }
 
+    /// A place that can draw a sound animation. One can be opening as the other closes.
+    enum VisualizerPlace { case player, listeningScreen }
+    private var visualizerPlaces: Set<VisualizerPlace> = []
+
     /// Asks the engine for live audio while a sound animation is on screen, and stops
     /// asking once none is.
-    func setVisualizerActive(_ active: Bool) {
-        facade?.setVisualizerEnabled(active)
+    func setVisualizerActive(_ active: Bool, for place: VisualizerPlace = .player) {
+        if active { visualizerPlaces.insert(place) } else { visualizerPlaces.remove(place) }
+        facade?.setVisualizerEnabled(!visualizerPlaces.isEmpty)
     }
 
     func setEqualizerEnabled(_ enabled: Bool) {

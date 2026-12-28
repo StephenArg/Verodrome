@@ -20,6 +20,9 @@ struct LayoutSettingsView: View {
                 NavigationLink { HomeEditorView() } label: {
                     summaryRow("Home Sections", summary: homeSectionsSummary)
                 }
+                NavigationLink { PlayerEditorView() } label: {
+                    summaryRow("Player Buttons", summary: playerButtonsSummary)
+                }
             }
 
             Section("Library") {
@@ -111,6 +114,11 @@ struct LayoutSettingsView: View {
 
     private var homeSectionsSummary: String {
         settings.enabledHomeSections.map(\.title).joined(separator: ", ")
+    }
+
+    private var playerButtonsSummary: String {
+        let buttons = settings.playerLayout.buttons
+        return buttons.isEmpty ? "None" : buttons.map(\.title).joined(separator: ", ")
     }
 
     private var isPopularSupported: Bool {

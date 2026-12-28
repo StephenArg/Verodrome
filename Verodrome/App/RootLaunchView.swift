@@ -21,7 +21,7 @@ struct RootLaunchView: View {
                     isAnimated: settings.launchAnimationEnabled,
                     waitsForHome: account.isLoggedIn && settings.enabledRootTabs.contains(.home)
                 ) {
-                    withAnimation(.easeInOut(duration: 0.35)) { showsCurtain = false }
+                    withAnimation(.easeInOut(duration: 0.27)) { showsCurtain = false }
                 }
                 .transition(
                     reduceMotion || !settings.launchAnimationEnabled

@@ -3,29 +3,42 @@ import VerodromeKit
 
 struct PlaybackSettingsView: View {
     @EnvironmentObject private var settings: SettingsStore
+    @ObservedObject private var aacSupport = AACSupport.shared
 
     var body: some View {
         Form {
             Section {
                 Picker("On Wi-Fi", selection: $settings.streamingQualityWifi) {
-                    ForEach(AudioTranscodeQuality.allCases) { quality in
+                    ForEach(AudioTranscodeQuality.choices) { quality in
                         Text(quality.displayName).tag(quality)
                     }
                 }
                 .pickerStyle(.navigationLink)
-                .onChange(of: settings.streamingQualityWifi) { _, _ in settings.save() }
+                .onChange(of: settings.streamingQualityWifi) { _, quality in
+                    settings.save()
+                    aacSupport.askAgain(for: quality)
+                }
 
                 Picker("On Cellular", selection: $settings.streamingQualityCellular) {
-                    ForEach(AudioTranscodeQuality.allCases) { quality in
+                    ForEach(AudioTranscodeQuality.choices) { quality in
                         Text(quality.displayName).tag(quality)
                     }
                 }
                 .pickerStyle(.navigationLink)
-                .onChange(of: settings.streamingQualityCellular) { _, _ in settings.save() }
+                .onChange(of: settings.streamingQualityCellular) { _, quality in
+                    settings.save()
+                    aacSupport.askAgain(for: quality)
+                }
             } header: {
                 Text("Transcode Lossless")
             } footer: {
-                Text("Live-convert FLAC, WAV, and other lossless files to MP3 while streaming. Already-compressed tracks stay original. Transcoded tracks are downloaded into the local cache so scrubbing does not re-hit the server. Requires server transcoding (for example ffmpeg on Navidrome).")
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Live-convert FLAC, WAV, and other lossless files to MP3 or AAC while streaming. At the same bitrate, AAC usually sounds a little better. Already-compressed tracks stay original, and so does a song you have downloaded in better quality. Transcoded tracks are downloaded into the local cache so scrubbing does not re-hit the server. Requires server transcoding (for example ffmpeg on Navidrome).")
+                    AACRefusalNote(
+                        qualities: [settings.streamingQualityWifi, settings.streamingQualityCellular],
+                        isStreaming: true
+                    )
+                }
             }
 
             Section {
@@ -113,5 +126,23 @@ struct PlaybackSettingsView: View {
         }
         .verodromePlainList()
         .navigationTitle("Playback")
+    }
+}
+
+/// Says so when AAC is picked and the server turned out not to make it, or not in time.
+struct AACRefusalNote: View {
+    let qualities: [AudioTranscodeQuality]
+    /// Downloads have time to wait for a slow start.
+    var isStreaming = false
+    @ObservedObject private var aacSupport = AACSupport.shared
+
+    var body: some View {
+        if qualities.contains(where: \.isAAC) {
+            if aacSupport.has(.refuses, for: aacSupport.currentServer) {
+                Text("Your server can’t convert to AAC right now, so songs are converted to MP3 at the same bitrate instead.")
+            } else if isStreaming, aacSupport.has(.late, for: aacSupport.currentServer) {
+                Text("Your server sends AAC only once a whole song is converted. So a song you start yourself plays as MP3 at the same bitrate, and the songs after it as AAC.")
+            }
+        }
     }
 }
