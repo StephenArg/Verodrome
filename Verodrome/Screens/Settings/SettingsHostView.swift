@@ -16,6 +16,7 @@ struct SettingsHostView: View {
                 }
             } footer: {
                 Text("Plays only what is already downloaded and stops all network requests.")
+                    .verodromePlainFooter()
             }
             .verodromePlainRow()
 
@@ -66,9 +67,6 @@ struct SettingsHostView: View {
             .verodromePlainRow()
 
             Section("Advanced") {
-                NavigationLink { MaintainerChatView(title: "Give Feedback") } label: {
-                    settingsLabel("Give Feedback", systemImage: "text.bubble")
-                }
                 NavigationLink { EventLogView() } label: {
                     settingsLabel("Event Log", systemImage: "doc.text.magnifyingglass")
                 }
@@ -78,12 +76,18 @@ struct SettingsHostView: View {
             }
             .verodromePlainRow()
 
-            Section {
+            Section("About") {
                 NavigationLink { AboutSettingsView() } label: {
-                    settingsLabel("About", systemImage: "questionmark.circle")
+                    LabeledContent {
+                        Text(AppVersions.app)
+                    } label: {
+                        settingsLabel("About Verodrome", systemImage: "info.circle")
+                    }
                 }
             }
             .verodromePlainRow()
+
+            SupportSettingsSections()
         }
         .verodromePlainList()
         .navigationTitle("Settings")

@@ -34,17 +34,14 @@ struct SyncedLyricsView: View {
 
     private static let holdDuration: TimeInterval = 0.2
     /// Opacity of whatever isn't being sung.
-    private static let dimmed = 0.35
-    /// The clock moves four times a second, so a line would light up when its first word is
-    /// already half over. This evens the delay out.
-    private static let wordLeadTime: TimeInterval = 0.12
+    private static let dimmed = LyricLineText.dimmed
 
     private var lines: [LyricLine] { player.lyricLines }
     private var isSynced: Bool { LyricsParser.isSynced(lines) }
 
     private var activeIndex: Int? {
         guard isSynced else { return nil }
-        let lead = showsWords ? Self.wordLeadTime : 0
+        let lead = showsWords ? LyricLineText.wordLeadTime : 0
         return LyricsParser.activeIndex(in: lines, at: progress.currentTime + lead)
     }
 
@@ -138,13 +135,7 @@ struct SyncedLyricsView: View {
         // The line before stays on the clock, as its last word can run into this one.
         let isSungByWord = !line.words.isEmpty && showsWords
             && (isActive || activeIndex.map { $0 - 1 } == line.id)
-        let styledText = Group {
-            if isSungByWord {
-                wordTimedText(line)
-            } else {
-                lineText(line)
-            }
-        }
+        let styledText = LyricLineText(line: line, isSungByWord: isSungByWord, progress: progress)
             .font(.title3.weight(isActive ? .bold : .semibold))
             .multilineTextAlignment(alignment)
             .foregroundStyle(.primary)
@@ -183,57 +174,6 @@ struct SyncedLyricsView: View {
     private var anchor: UnitPoint {
         alignment == .center ? .center : .leading
     }
-
-    private func lineText(_ line: LyricLine) -> Text {
-        let display = line.text.isEmpty ? " " : line.text
-        guard settings.highlightExplicitLyrics else { return Text(display) }
-        return Text(highlightedLine(display))
-    }
-
-    /// The line redrawn as its words are sung, each one brightening over its own length.
-    private func wordTimedText(_ line: LyricLine) -> some View {
-        // Looked up here, as the closure runs for every frame.
-        let explicitRanges = settings.highlightExplicitLyrics ? explicitRanges(in: line.text) : []
-        let isPlaying = player.isPlaying
-        let rate = player.holdSpeedRate ?? player.playbackSpeed
-        return TimelineView(.animation(minimumInterval: 1 / 30, paused: !isPlaying)) { context in
-            let time = progress.time(at: context.date, isPlaying: isPlaying, rate: rate)
-            var text = AttributedString()
-            for word in line.words {
-                var piece = AttributedString(word.text)
-                let opacity = Self.dimmed + (1 - Self.dimmed) * word.sungFraction(at: time)
-                piece.foregroundColor = .primary.opacity(opacity)
-                text += piece
-            }
-            return Text(highlighting(explicitRanges, in: text))
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(line.text)
-    }
-
-    private func highlightedLine(_ text: String) -> AttributedString {
-        highlighting(explicitRanges(in: text), in: AttributedString(text))
-    }
-
-    private func explicitRanges(in text: String) -> [Range<String.Index>] {
-        let words = LyricsExplicitMatcher.activeWords(
-            sensitivity: settings.explicitSensitivity,
-            blacklist: settings.explicitBlacklistWords,
-            whitelist: settings.explicitWhitelistWords
-        )
-        return LyricsExplicitMatcher.matchingRanges(in: text, words: words)
-    }
-
-    private func highlighting(_ ranges: [Range<String.Index>], in line: AttributedString) -> AttributedString {
-        var attributed = line
-        for range in ranges {
-            guard let attributedRange = Range(range, in: attributed) else { continue }
-            attributed[attributedRange].backgroundColor = Self.explicitHighlightColor
-        }
-        return attributed
-    }
-
-    private static let explicitHighlightColor = Color.yellow.opacity(0.55)
 
     private func beginHoldSpeed(at point: CGPoint, width: CGFloat) {
         guard !isHoldSpeed else { return }
@@ -293,6 +233,77 @@ struct SyncedLyricsView: View {
         withAnimation(.easeInOut(duration: 0.35)) {
             proxy.scrollTo(index, anchor: .center)
         }
+    }
+}
+
+/// The words of one line, lighting up as they are sung if their times are known.
+struct LyricLineText: View {
+    let line: LyricLine
+    let isSungByWord: Bool
+    /// Only read while words light up. Observing it would redraw every line on each tick.
+    let progress: PlayerProgressModel
+
+    @EnvironmentObject private var player: PlayerViewModel
+    @EnvironmentObject private var settings: SettingsStore
+
+    /// Opacity of whatever isn't being sung.
+    static let dimmed = 0.35
+    /// The clock moves four times a second, so a line would light up when its first word is
+    /// already half over. This evens the delay out.
+    static let wordLeadTime: TimeInterval = 0.12
+    private static let explicitHighlightColor = Color.yellow.opacity(0.55)
+
+    var body: some View {
+        if isSungByWord {
+            wordTimedText
+        } else {
+            lineText
+        }
+    }
+
+    private var lineText: Text {
+        let display = line.text.isEmpty ? " " : line.text
+        guard settings.highlightExplicitLyrics else { return Text(display) }
+        return Text(highlighting(explicitRanges(in: display), in: AttributedString(display)))
+    }
+
+    /// The line redrawn as its words are sung, each one brightening over its own length.
+    private var wordTimedText: some View {
+        // Looked up here, as the closure runs for every frame.
+        let explicitRanges = settings.highlightExplicitLyrics ? explicitRanges(in: line.text) : []
+        let isPlaying = player.isPlaying
+        let rate = player.holdSpeedRate ?? player.playbackSpeed
+        return TimelineView(.animation(minimumInterval: 1 / 30, paused: !isPlaying)) { context in
+            let time = progress.time(at: context.date, isPlaying: isPlaying, rate: rate)
+            var text = AttributedString()
+            for word in line.words {
+                var piece = AttributedString(word.text)
+                let opacity = Self.dimmed + (1 - Self.dimmed) * word.sungFraction(at: time)
+                piece.foregroundColor = .primary.opacity(opacity)
+                text += piece
+            }
+            return Text(highlighting(explicitRanges, in: text))
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(line.text)
+    }
+
+    private func explicitRanges(in text: String) -> [Range<String.Index>] {
+        let words = LyricsExplicitMatcher.activeWords(
+            sensitivity: settings.explicitSensitivity,
+            blacklist: settings.explicitBlacklistWords,
+            whitelist: settings.explicitWhitelistWords
+        )
+        return LyricsExplicitMatcher.matchingRanges(in: text, words: words)
+    }
+
+    private func highlighting(_ ranges: [Range<String.Index>], in line: AttributedString) -> AttributedString {
+        var attributed = line
+        for range in ranges {
+            guard let attributedRange = Range(range, in: attributed) else { continue }
+            attributed[attributedRange].backgroundColor = Self.explicitHighlightColor
+        }
+        return attributed
     }
 }
 

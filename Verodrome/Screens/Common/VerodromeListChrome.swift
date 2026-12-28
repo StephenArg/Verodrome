@@ -17,6 +17,14 @@ extension View {
         listRowBackground(VerodromeTheme.background)
     }
 
+    /// A section's footer in a plain list, which otherwise draws it as large and dark as a
+    /// row. Looks like the footers of a grouped list.
+    func verodromePlainFooter() -> some View {
+        font(.footnote)
+            .foregroundStyle(.secondary)
+            .listRowSeparator(.hidden)
+    }
+
     /// The app background behind a whole screen, under the navigation bar included. For
     /// screens that aren't a list, and for UIKit-backed ones whose own background starts
     /// below the bar.

@@ -8,6 +8,12 @@ struct AppIconOption: Identifiable, Hashable {
     let alternateIconName: String?
     let previewAssetName: String
 
+    /// The one on the Home Screen now.
+    @MainActor static var current: AppIconOption {
+        let name = UIApplication.shared.alternateIconName
+        return all.first { $0.alternateIconName == name } ?? all[0]
+    }
+
     static let all: [AppIconOption] = [
         .init(id: "default", title: "Default", alternateIconName: nil, previewAssetName: "AppIconPreview-Default"),
         .init(id: "WaveCyan", title: "Wave Cyan", alternateIconName: "AppIcon-WaveCyan", previewAssetName: "AppIconPreview-WaveCyan"),
@@ -101,9 +107,7 @@ struct AppIconSettingsView: View {
     }
 
     private func syncSelectionFromSystem() {
-        let current = UIApplication.shared.alternateIconName
-        selectedID = AppIconOption.all.first(where: { $0.alternateIconName == current })?.id
-            ?? AppIconOption.all[0].id
+        selectedID = AppIconOption.current.id
     }
 
     private func select(_ option: AppIconOption) {

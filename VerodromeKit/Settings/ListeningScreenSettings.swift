@@ -13,6 +13,12 @@ public enum ListeningScreen: String, Codable, CaseIterable, Sendable, Identifiab
     case sound
     /// The cover's colors drifting slowly behind the song's name.
     case colors
+    /// Lyrics in front of the covers in the queue.
+    case wall
+    /// Lyrics under a night sky.
+    case stars
+    /// Lyrics beside a record that is being played.
+    case turntable
 
     public var id: String { rawValue }
 
@@ -23,6 +29,9 @@ public enum ListeningScreen: String, Codable, CaseIterable, Sendable, Identifiab
         case .record: "Record"
         case .sound: "Sound"
         case .colors: "Colors"
+        case .wall: "Cover Wall"
+        case .stars: "Night Sky"
+        case .turntable: "Turntable"
         }
     }
 
@@ -33,6 +42,17 @@ public enum ListeningScreen: String, Codable, CaseIterable, Sendable, Identifiab
         case .record: "A record that turns while music plays"
         case .sound: "An animation that moves with the music"
         case .colors: "The cover's colors, slowly drifting"
+        case .wall: "Lyrics over covers from your queue"
+        case .stars: "Lyrics under the stars"
+        case .turntable: "Lyrics beside a playing record"
+        }
+    }
+
+    /// Follows the lyrics line by line, so it is only for songs that have them with times.
+    public var showsLyrics: Bool {
+        switch self {
+        case .cover, .clock, .record, .sound, .colors: false
+        case .wall, .stars, .turntable: true
         }
     }
 }
@@ -66,8 +86,8 @@ public enum ListeningScreenChange: String, Codable, CaseIterable, Sendable, Iden
 /// How long the player has to be left alone before a screen appears, in seconds.
 public enum ListeningScreenDelay: Int, Codable, CaseIterable, Sendable, Identifiable {
     case tenSeconds = 10
-    case twentySeconds = 20
     case thirtySeconds = 30
+    case fortyFiveSeconds = 45
     case oneMinute = 60
 
     public var id: Int { rawValue }
@@ -114,10 +134,16 @@ public struct ListeningScreenSettings: Codable, Equatable, Sendable {
     public private(set) var screens: Set<ListeningScreen>
     /// The screens for a phone lying on its side. Nil uses `screens` there too.
     public private(set) var sidewaysScreens: Set<ListeningScreen>?
+    /// Off keeps the screens to a phone on its side.
+    public var showsUpright: Bool
+    /// Back, pause and next on the screens.
+    public var showsControls: Bool
     public var change: ListeningScreenChange
     public var delay: ListeningScreenDelay
     /// Turning the phone on its side brings up a screen right away.
     public var opensWhenTurned: Bool
+    /// Touches don't close a screen that is on its side, only turning the phone upright does.
+    public var staysWhenTouched: Bool
     public var wake: ListeningScreenWake
 
     public static let `default` = ListeningScreenSettings()
@@ -126,17 +152,23 @@ public struct ListeningScreenSettings: Codable, Equatable, Sendable {
         isEnabled: Bool = true,
         screens: Set<ListeningScreen> = Set(ListeningScreen.allCases),
         sidewaysScreens: Set<ListeningScreen>? = nil,
+        showsUpright: Bool = true,
+        showsControls: Bool = true,
         change: ListeningScreenChange = .everySong,
-        delay: ListeningScreenDelay = .twentySeconds,
+        delay: ListeningScreenDelay = .fortyFiveSeconds,
         opensWhenTurned: Bool = true,
+        staysWhenTouched: Bool = false,
         wake: ListeningScreenWake = .automatic
     ) {
         self.isEnabled = isEnabled
         self.screens = screens.isEmpty ? Set(ListeningScreen.allCases) : screens
         self.sidewaysScreens = sidewaysScreens.flatMap { $0.isEmpty ? nil : $0 }
+        self.showsUpright = showsUpright
+        self.showsControls = showsControls
         self.change = change
         self.delay = delay
         self.opensWhenTurned = opensWhenTurned
+        self.staysWhenTouched = staysWhenTouched
         self.wake = wake
     }
 
@@ -167,25 +199,25 @@ public struct ListeningScreenSettings: Codable, Equatable, Sendable {
         if sideways, separatesSideways { sidewaysScreens = selected } else { screens = selected }
     }
 
-    /// The screen after `step` changes, going through the selection in order and round.
-    public func screen(atStep step: Int, sideways: Bool) -> ListeningScreen {
-        let pool = ListeningScreen.allCases.filter(selection(sideways: sideways).contains)
-        guard !pool.isEmpty else { return .cover }
-        let index = step % pool.count
-        return pool[index < 0 ? index + pool.count : index]
-    }
-
     // MARK: - Codable
 
     private enum CodingKeys: String, CodingKey {
         case isEnabled
         case screens
         case sidewaysScreens
+        /// Every screen there was when the file was written.
+        case knownScreens
+        case showsUpright
+        case showsControls
         case change
         case delay
         case opensWhenTurned
+        case staysWhenTouched
         case wake
     }
+
+    /// The ones there were before files listed them.
+    private static let firstScreens: Set<ListeningScreen> = [.cover, .clock, .record, .sound, .colors]
 
     /// Reads names rather than the enums, so a choice this version doesn't know falls back
     /// to its default instead of failing the whole settings file.
@@ -194,13 +226,21 @@ public struct ListeningScreenSettings: Codable, Equatable, Sendable {
         func known(_ key: CodingKeys) throws -> Set<ListeningScreen>? {
             try c.decodeIfPresent([String].self, forKey: key).map { Set($0.compactMap(ListeningScreen.init(rawValue:))) }
         }
+        // A screen that is new since then was never turned off, so it starts out on.
+        let new = Set(ListeningScreen.allCases).subtracting(try known(.knownScreens) ?? Self.firstScreens)
+        func selected(_ key: CodingKeys) throws -> Set<ListeningScreen>? {
+            try known(key).map { $0.isEmpty ? $0 : $0.union(new) }
+        }
         self.init(
             isEnabled: try c.decodeIfPresent(Bool.self, forKey: .isEnabled) ?? true,
-            screens: try known(.screens) ?? [],
-            sidewaysScreens: try known(.sidewaysScreens),
+            screens: try selected(.screens) ?? [],
+            sidewaysScreens: try selected(.sidewaysScreens),
+            showsUpright: try c.decodeIfPresent(Bool.self, forKey: .showsUpright) ?? true,
+            showsControls: try c.decodeIfPresent(Bool.self, forKey: .showsControls) ?? true,
             change: try c.decodeIfPresent(String.self, forKey: .change).flatMap(ListeningScreenChange.init(rawValue:)) ?? .everySong,
-            delay: try c.decodeIfPresent(Int.self, forKey: .delay).flatMap(ListeningScreenDelay.init(rawValue:)) ?? .twentySeconds,
+            delay: try c.decodeIfPresent(Int.self, forKey: .delay).flatMap(ListeningScreenDelay.init(rawValue:)) ?? .fortyFiveSeconds,
             opensWhenTurned: try c.decodeIfPresent(Bool.self, forKey: .opensWhenTurned) ?? true,
+            staysWhenTouched: try c.decodeIfPresent(Bool.self, forKey: .staysWhenTouched) ?? false,
             wake: try c.decodeIfPresent(String.self, forKey: .wake).flatMap(ListeningScreenWake.init(rawValue:)) ?? .automatic
         )
     }
@@ -213,9 +253,13 @@ public struct ListeningScreenSettings: Codable, Equatable, Sendable {
         try c.encode(isEnabled, forKey: .isEnabled)
         try c.encode(names(screens), forKey: .screens)
         try c.encodeIfPresent(sidewaysScreens.map(names), forKey: .sidewaysScreens)
+        try c.encode(names(Set(ListeningScreen.allCases)), forKey: .knownScreens)
+        try c.encode(showsUpright, forKey: .showsUpright)
+        try c.encode(showsControls, forKey: .showsControls)
         try c.encode(change.rawValue, forKey: .change)
         try c.encode(delay.rawValue, forKey: .delay)
         try c.encode(opensWhenTurned, forKey: .opensWhenTurned)
+        try c.encode(staysWhenTouched, forKey: .staysWhenTouched)
         try c.encode(wake.rawValue, forKey: .wake)
     }
 }

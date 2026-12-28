@@ -31,6 +31,7 @@ private struct ListeningScreenTrigger: ViewModifier {
     @State private var isShowing = false
     /// The player is presented by UIKit, where SwiftUI's `scenePhase` is not kept up to date.
     @State private var isActive = true
+    @State private var isSideways = false
 
     func body(content: Content) -> some View {
         if UIDevice.current.userInterfaceIdiom == .phone {
@@ -40,7 +41,10 @@ private struct ListeningScreenTrigger: ViewModifier {
                     touches += 1
                 })
                 .task(id: Wait(isOn: isWaiting, touches: touches, choices: choices)) { await wait() }
-                .onAppear { UIDevice.current.beginGeneratingDeviceOrientationNotifications() }
+                .onAppear {
+                    UIDevice.current.beginGeneratingDeviceOrientationNotifications()
+                    isSideways = UIDevice.current.orientation.isLandscape
+                }
                 .onDisappear { UIDevice.current.endGeneratingDeviceOrientationNotifications() }
                 .onReceive(NotificationCenter.default.publisher(for: UIDevice.orientationDidChangeNotification)) { _ in
                     phoneTurned()
@@ -70,7 +74,7 @@ private struct ListeningScreenTrigger: ViewModifier {
 
     /// VoiceOver and Switch Control move around the screen without touching the player.
     private var isWaiting: Bool {
-        canShow && !isReading && !isTouching
+        canShow && (choices.showsUpright || isSideways) && !isReading && !isTouching
             && !UIAccessibility.isVoiceOverRunning && !UIAccessibility.isSwitchControlRunning
     }
 
@@ -85,17 +89,25 @@ private struct ListeningScreenTrigger: ViewModifier {
         show(openedByTurning: false)
     }
 
+    /// An unfolded iPhone Duo turns the whole app, and is used sideways like an iPad.
+    private var turnsWithWindow: Bool { horizontalSizeClass == .regular && verticalSizeClass == .regular }
+
     private func phoneTurned() {
-        // An unfolded iPhone Duo turns the whole app, and is used sideways like an iPad.
-        guard canShow, choices.opensWhenTurned,
-              !(horizontalSizeClass == .regular && verticalSizeClass == .regular),
-              UIDevice.current.orientation.isLandscape else { return }
+        let orientation = UIDevice.current.orientation
+        // Lying flat says nothing about which way it is being looked at.
+        if orientation.isLandscape || orientation == .portrait { isSideways = orientation.isLandscape }
+        guard canShow, choices.opensWhenTurned, !turnsWithWindow, orientation.isLandscape else { return }
         show(openedByTurning: true)
     }
 
     private func show(openedByTurning: Bool) {
         isShowing = ListeningScreenPresenter.present(
-            ListeningScreenContainer(openedByTurning: openedByTurning)
+            ListeningScreenContainer(
+                openedByTurning: openedByTurning,
+                rotation: ListeningScreenContainer.opening(
+                    with: player, settings: settings, sideways: isSideways && !turnsWithWindow
+                )
+            )
                 .environmentObject(settings)
                 .environmentObject(player)
                 .environmentObject(progress)
@@ -216,8 +228,10 @@ struct ListeningScreenContainer: View {
     @EnvironmentObject private var themeManager: ThemeManager
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
-    /// Kept between openings, so the next one carries on with the next screen.
-    @State private var step = Self.lastStep
+    @State private var rotation: ListeningScreenRotation
+    @State private var hasWaitedForLyrics = false
+    /// Artwork for the wall of covers.
+    @State private var covers: [String] = []
     @State private var turn = Self.currentTurn ?? 0
     @State private var highlight: (token: String?, color: ArtworkHighlight)?
     @State private var nudge = CGSize.zero
@@ -225,7 +239,29 @@ struct ListeningScreenContainer: View {
     @State private var isCharging = PhonePower.isCharging
     @State private var isLowPower = PhonePower.isLow
 
-    private static var lastStep = 0
+    /// Kept between openings, so the next one carries on where this one stopped.
+    private static var lastRotation = ListeningScreenRotation()
+    /// Seconds a song gets to come up with lyrics before a screen without them is shown.
+    private static let lyricsPatience = 4.0
+
+    init(openedByTurning: Bool, rotation: ListeningScreenRotation) {
+        self.openedByTurning = openedByTurning
+        _rotation = State(initialValue: rotation)
+    }
+
+    /// Chooses the first screen before there is anything to see.
+    static func opening(
+        with player: PlayerViewModel, settings: SettingsStore, sideways: Bool
+    ) -> ListeningScreenRotation {
+        var rotation = lastRotation
+        rotation.play(player.currentItem?.entryId, change: settings.listeningScreens.change)
+        rotation.settle(
+            settings.listeningScreens, sideways: sideways,
+            lyrics: lyrics(of: player, settings: settings), isOpening: true
+        )
+        lastRotation = rotation
+        return rotation
+    }
 
     var body: some View {
         GeometryReader { outer in
@@ -233,26 +269,30 @@ struct ListeningScreenContainer: View {
             GeometryReader { geometry in
                 let turned = turnsItself && turn != 0
                 let size = turned ? CGSize(width: geometry.size.height, height: geometry.size.width) : geometry.size
+                let insets = turned ? Self.sideways(safe) : safe
                 ZStack {
                     Color.black
-                    screenView(size: size, insets: turned ? Self.sideways(safe) : safe)
-                        .rotationEffect(.degrees(turnsItself ? turn : 0))
-                        .position(x: geometry.size.width / 2, y: geometry.size.height / 2)
+                    ZStack {
+                        screenView(size: size, insets: insets)
+                        // Stays in place while one screen fades into the next.
+                        if choices.showsControls { controls(size: size, insets: insets) }
+                    }
+                    .offset(nudge)
+                    .rotationEffect(.degrees(turnsItself ? turn : 0))
+                    .position(x: geometry.size.width / 2, y: geometry.size.height / 2)
                 }
             }
             .ignoresSafeArea()
         }
         .background(Color.black.ignoresSafeArea())
         .contentShape(Rectangle())
-        .onTapGesture(perform: ListeningScreenPresenter.dismiss)
-        .gesture(DragGesture(minimumDistance: 30).onEnded { _ in ListeningScreenPresenter.dismiss() })
-        .accessibilityElement()
-        .accessibilityLabel(accessibilityLabel)
-        .accessibilityHint("Closes the listening screen")
-        .accessibilityAddTraits(.isButton)
-        .accessibilityAction { ListeningScreenPresenter.dismiss() }
+        .onTapGesture(perform: touched)
+        .gesture(DragGesture(minimumDistance: 30).onEnded { _ in touched() })
         .accessibilityAction(.escape) { ListeningScreenPresenter.dismiss() }
-        .onAppear { UIDevice.current.beginGeneratingDeviceOrientationNotifications() }
+        .onAppear {
+            UIDevice.current.beginGeneratingDeviceOrientationNotifications()
+            gatherCovers()
+        }
         .onReceive(NotificationCenter.default.publisher(for: UIDevice.orientationDidChangeNotification)) { _ in
             phoneTurned()
         }
@@ -268,10 +308,15 @@ struct ListeningScreenContainer: View {
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
             isActive = true
         }
-        .onChange(of: player.currentItem?.entryId) { _, entryId in
-            guard entryId != nil else { return ListeningScreenPresenter.dismiss() }
-            if choices.change == .everySong { showNext() }
+        // It may have been turned while the app was away.
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            phoneTurned()
         }
+        .onChange(of: player.currentItem?.entryId) { _, entryId in
+            if entryId == nil { ListeningScreenPresenter.dismiss() }
+        }
+        .onChange(of: lyrics) { _, _ in settle() }
+        .onChange(of: isSideways) { _, _ in settle() }
         .onChange(of: isActive && screen == .sound, initial: true) { _, needsSound in
             player.setVisualizerActive(needsSound, for: .listeningScreen)
         }
@@ -280,6 +325,7 @@ struct ListeningScreenContainer: View {
             UIDevice.current.endGeneratingDeviceOrientationNotifications()
         }
         .task(id: choices.change) { await changeOnTime() }
+        .task(id: player.currentItem?.entryId) { await songChanged() }
         .task(id: player.currentItem?.artworkId) { await loadHighlight() }
         .task { await keepMoving() }
         .task(id: Awake(isPlaying: player.isPlaying, limit: choices.wake.limit(isCharging: isCharging, isLowPower: isLowPower))) {
@@ -291,6 +337,7 @@ struct ListeningScreenContainer: View {
         ListeningScreenView(
             screen: screen,
             track: player.currentItem.map(ListeningTrack.init) ?? ListeningTrack(title: ""),
+            covers: covers,
             isPlaying: player.isPlaying,
             ink: ink,
             animation: VisualizerStyle.pick(
@@ -301,11 +348,27 @@ struct ListeningScreenContainer: View {
             palette: VisualizerPalette(settings: settings.visualizer, accent: themeManager.accentColor)
                 .matching(highlight?.color ?? .white),
             size: size,
-            insets: insets
+            insets: insets,
+            showsControls: choices.showsControls
         )
-        .offset(nudge)
         .id(screen)
         .transition(.opacity)
+        .accessibilityElement()
+        .accessibilityLabel(accessibilityLabel)
+        .accessibilityHint("Closes the listening screen")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { ListeningScreenPresenter.dismiss() }
+    }
+
+    private func controls(size: CGSize, insets: EdgeInsets) -> some View {
+        ListeningControls(
+            size: size,
+            insets: insets,
+            ink: ink,
+            isPlaying: player.isPlaying,
+            isLive: player.currentItem?.isLiveStream == true,
+            actions: .init(back: player.skipBackward, playPause: player.playPause, next: player.skipForward)
+        )
     }
 
     // MARK: Which screen
@@ -314,11 +377,58 @@ struct ListeningScreenContainer: View {
 
     private var isSideways: Bool { turnsItself && turn != 0 }
 
-    private var screen: ListeningScreen { choices.screen(atStep: step, sideways: isSideways) }
+    private var screen: ListeningScreen { rotation.current }
 
-    private func showNext() {
-        withAnimation(.easeInOut(duration: 0.8)) { step += 1 }
-        Self.lastStep = step
+    private func settle() {
+        var next = rotation
+        next.settle(choices, sideways: isSideways, lyrics: lyrics)
+        guard next != rotation else { return }
+        withAnimation(.easeInOut(duration: 0.8)) { rotation = next }
+        Self.lastRotation = next
+    }
+
+    private func songChanged() async {
+        hasWaitedForLyrics = false
+        gatherCovers()
+        // The player names the new song a moment before it lets go of the last one's lyrics.
+        try? await Task.sleep(for: .milliseconds(150))
+        guard !Task.isCancelled else { return }
+        rotation.play(player.currentItem?.entryId, change: choices.change)
+        settle()
+        guard lyrics == .loading,
+              choices.selection(sideways: false).union(choices.selection(sideways: true)).contains(where: \.showsLyrics)
+        else { return }
+        player.requestLyrics()
+        try? await Task.sleep(for: .seconds(Self.lyricsPatience))
+        guard !Task.isCancelled else { return }
+        hasWaitedForLyrics = true
+        settle()
+    }
+
+    private var lyrics: ListeningScreenRotation.Lyrics {
+        let known = Self.lyrics(of: player, settings: settings)
+        return known == .loading && hasWaitedForLyrics ? .none : known
+    }
+
+    private static func lyrics(of player: PlayerViewModel, settings: SettingsStore) -> ListeningScreenRotation.Lyrics {
+        if LyricsParser.isSynced(player.lyricLines) { return .timed }
+        // With lyrics turned off nothing is looked up, so there is nothing to wait for.
+        let looksUp = settings.showMiniLyrics || settings.showLyricsInPlayer
+        return player.lyricsLoaded || !looksUp ? .none : .loading
+    }
+
+    /// Covers of the songs that come next, this one's first. They stay as long as this one
+    /// is among them, so the wall doesn't change with every song.
+    private func gatherCovers() {
+        guard let token = player.currentItem?.artworkId, !token.isEmpty else { return covers = [] }
+        guard !covers.contains(token) else { return }
+        let queue = player.queue
+        let start = min(max(player.currentIndex, 0), queue.count)
+        var found = [token]
+        for item in [queue[start...], queue[..<start]].joined().prefix(200) where found.count < 9 {
+            if let token = item.artworkId, !token.isEmpty, !found.contains(token) { found.append(token) }
+        }
+        covers = found
     }
 
     private func changeOnTime() async {
@@ -326,7 +436,8 @@ struct ListeningScreenContainer: View {
         while true {
             try? await Task.sleep(for: .seconds(interval))
             guard !Task.isCancelled else { return }
-            showNext()
+            rotation.moveOn()
+            settle()
         }
     }
 
@@ -346,9 +457,19 @@ struct ListeningScreenContainer: View {
     }
 
     private func phoneTurned() {
-        guard turnsItself, let next = Self.currentTurn, next != turn else { return }
-        if next == 0, openedByTurning { return ListeningScreenPresenter.dismiss() }
+        guard let next = Self.currentTurn else { return }
+        if next == 0, openedByTurning || !choices.showsUpright || ignoresTouches {
+            return ListeningScreenPresenter.dismiss()
+        }
+        guard turnsItself, next != turn else { return }
         withAnimation(.easeInOut(duration: 0.35)) { turn = next }
+    }
+
+    /// Only on its side, where turning the phone upright is the way out.
+    private var ignoresTouches: Bool { choices.staysWhenTouched && isSideways }
+
+    private func touched() {
+        if !ignoresTouches { ListeningScreenPresenter.dismiss() }
     }
 
     /// Both ends get the room the camera needs, so the drawing stays centered.

@@ -6,7 +6,7 @@ struct MaintainerChatView: View {
     @EnvironmentObject private var player: PlayerViewModel
     @Environment(\.scenePhase) private var scenePhase
 
-    let title: String
+    static let title = "Give Feedback"
 
     private enum Phase: Equatable {
         case checking, offlineMode, ready
@@ -42,7 +42,7 @@ struct MaintainerChatView: View {
                 list
             }
         }
-        .navigationTitle(title)
+        .navigationTitle(Self.title)
         // Again on the way back from a chat, which may have changed or be gone.
         .task(id: [scenePhase == .active, player.isOfflineMode]) { await watch() }
         .navigationDestination(item: $opened) { conversation in
@@ -149,7 +149,7 @@ struct MaintainerChatView: View {
                 .listRowBackground(Color.clear)
                 .listRowSeparator(.hidden)
             }
-            SupportLinksSection()
+            PublicSupportSection()
         }
         .verodromePlainList()
     }
@@ -285,19 +285,11 @@ private struct NewChatForm: View {
 
     /// Products and their versions. Never the server's address or the username.
     private var versions: String {
-        let info = Bundle.main.infoDictionary
-        let version = info?["CFBundleShortVersionString"] as? String ?? "?"
-        let build = info?["CFBundleVersion"] as? String ?? "?"
         let system = "\(UIDevice.current.systemName) \(UIDevice.current.systemVersion)"
-        return ["Verodrome \(version) (\(build))", system, Self.deviceModel, server]
+        let server = AppVersions.server(accountStore: accountStore, settings: settings)
+            .map { [$0.name, $0.version].compactMap { $0 }.joined(separator: " ") }
+        return ["Verodrome \(AppVersions.app) (\(AppVersions.build))", system, Self.deviceModel, server]
             .compactMap { $0 }.joined(separator: ", ")
-    }
-
-    private var server: String? {
-        guard let key = accountStore.activeAccountKey() else { return nil }
-        let account = settings.loadAccountSettings(for: key)
-        guard let name = account.serverTypeName else { return nil }
-        return [name, account.serverVersion].compactMap { $0 }.joined(separator: " ")
     }
 
     /// Like "iPhone18,1". `UIDevice.model` only says "iPhone".

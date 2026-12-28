@@ -28,6 +28,8 @@ struct ListeningTrack: Equatable {
 struct ListeningScreenView: View {
     let screen: ListeningScreen
     let track: ListeningTrack
+    /// Artwork of the songs around this one, for the wall of covers.
+    var covers: [String] = []
     var isPlaying = false
     /// The color from the cover that stands out most.
     var ink: Color
@@ -36,6 +38,8 @@ struct ListeningScreenView: View {
     let size: CGSize
     /// Room for the camera and the rounded corners.
     var insets = EdgeInsets()
+    /// Leaves room for `ListeningControls`, which go on top.
+    var showsControls = false
     /// A picture for settings: nothing moves and nothing follows the player.
     var isStill = false
 
@@ -45,6 +49,12 @@ struct ListeningScreenView: View {
     /// The layouts are drawn for a phone 390 points across.
     private var unit: CGFloat { min(size.width, size.height) / 390 }
     private var isMoving: Bool { isPlaying && !reduceMotion && !isStill }
+    /// What the controls and the gap above them take from the bottom.
+    private var controlsHeight: CGFloat { showsControls ? (ListeningControls.height + 20) * unit : 0 }
+    /// The same from the right-hand side, for what stands beside them.
+    private var controlsWidth: CGFloat { showsControls ? (ListeningControls.width + 24) * unit : 0 }
+    /// The height left inside the margins.
+    private var innerHeight: CGFloat { size.height - insets.top - insets.bottom - 56 * unit }
 
     var body: some View {
         ZStack {
@@ -56,10 +66,16 @@ struct ListeningScreenView: View {
                 case .record: record
                 case .sound: sound
                 case .colors: colors
+                case .wall: wall
+                case .stars: stars
+                case .turntable: turntable
                 }
             }
             .padding(insets)
             .padding(28 * unit)
+            if isStill, showsControls {
+                ListeningControls(size: size, insets: insets, ink: ink, isPlaying: true)
+            }
         }
         .frame(width: size.width, height: size.height)
         .foregroundStyle(.white)
@@ -72,6 +88,22 @@ struct ListeningScreenView: View {
         switch screen {
         case .cover, .record:
             ListeningBackdrop(track: track, size: size, dim: 0.5)
+        case .turntable:
+            ListeningBackdrop(track: track, size: size, dim: 0.66)
+        case .wall:
+            CoverWall(
+                covers: covers.isEmpty ? [track.artworkToken] : covers,
+                symbol: track.symbol, size: size, isMoving: isMoving
+            )
+            .overlay(Color.black.opacity(0.62))
+            .overlay(LinearGradient(
+                colors: [.black.opacity(0.1), .black.opacity(0.45)],
+                startPoint: isSideways ? .leading : .top,
+                endPoint: isSideways ? .trailing : .bottom
+            ))
+            .background(.black)
+        case .stars:
+            NightSky(ink: ink, size: size, isMoving: isMoving)
         case .sound:
             ListeningBackdrop(track: track, size: size, dim: 0.62)
         case .clock:
@@ -104,6 +136,7 @@ struct ListeningScreenView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.vertical, 6 * unit)
+                .padding(.bottom, controlsHeight)
             }
         } else {
             VStack(spacing: 0) {
@@ -114,6 +147,7 @@ struct ListeningScreenView: View {
                 progress.padding(.top, 26 * unit)
                 Spacer(minLength: 0)
             }
+            .padding(.bottom, controlsHeight)
         }
     }
 
@@ -133,6 +167,8 @@ struct ListeningScreenView: View {
                 .minimumScaleFactor(0.5)
                 Spacer(minLength: 0)
                 songRow
+                    .frame(maxWidth: .infinity, alignment: showsControls ? .leading : .center)
+                    .padding(.trailing, controlsWidth)
             }
         } else {
             VStack(spacing: 0) {
@@ -148,7 +184,7 @@ struct ListeningScreenView: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.5)
                 Spacer(minLength: 0)
-                songRow
+                songRow.padding(.bottom, controlsHeight)
             }
         }
     }
@@ -176,6 +212,7 @@ struct ListeningScreenView: View {
                     progress.padding(.top, 20 * unit)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.bottom, max(0, controlsHeight - (innerHeight - sleeve) / 2))
                 .frame(height: sleeve)
             }
         } else {
@@ -189,6 +226,7 @@ struct ListeningScreenView: View {
                 progress.padding(.top, 26 * unit)
                 Spacer(minLength: 0)
             }
+            .padding(.bottom, controlsHeight)
         }
     }
 
@@ -198,18 +236,23 @@ struct ListeningScreenView: View {
     private var sound: some View {
         if isSideways {
             VStack(spacing: 0) {
+                if showsControls {
+                    time(24).frame(maxWidth: .infinity, alignment: .trailing)
+                }
                 soundStage
                 HStack(alignment: .lastTextBaseline, spacing: 24 * unit) {
                     song(titleSize: 24, artistSize: 17, alignment: .leading)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    time(40, weight: .light)
+                        .padding(.trailing, controlsWidth)
+                    if !showsControls { time(40, weight: .light) }
                 }
             }
         } else {
             VStack(spacing: 0) {
                 time(24)
                 soundStage
-                song(titleSize: 28, artistSize: 19, alignment: .center).padding(.bottom, 24 * unit)
+                song(titleSize: 28, artistSize: 19, alignment: .center)
+                    .padding(.bottom, showsControls ? controlsHeight : 24 * unit)
             }
         }
     }
@@ -237,7 +280,15 @@ struct ListeningScreenView: View {
 
     @ViewBuilder
     private var colors: some View {
-        if isSideways {
+        if isSideways, showsControls {
+            VStack(spacing: 0) {
+                time(92, weight: .light).frame(maxWidth: .infinity, alignment: .trailing)
+                Spacer(minLength: 0)
+                song(titleSize: 44, artistSize: 23, alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.trailing, controlsWidth)
+            }
+        } else if isSideways {
             HStack(alignment: .lastTextBaseline, spacing: 30 * unit) {
                 song(titleSize: 44, artistSize: 23, alignment: .leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -252,10 +303,121 @@ struct ListeningScreenView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.vertical, 14 * unit)
+            .padding(.bottom, controlsHeight)
         }
     }
 
+    // MARK: - Cover wall
+
+    @ViewBuilder
+    private var wall: some View {
+        if isSideways {
+            HStack(spacing: 40 * unit) {
+                glowingArtwork(side: 226)
+                VStack(alignment: .leading, spacing: 18 * unit) {
+                    song(titleSize: 34, artistSize: 20, alignment: .leading)
+                    lyrics(22)
+                }
+                .padding(.top, showsControls ? 34 * unit : 0)
+                .padding(.bottom, controlsHeight)
+            }
+            .frame(maxHeight: .infinity)
+            .overlay(alignment: .topTrailing) { time(24) }
+        } else {
+            VStack(spacing: 0) {
+                time(24)
+                Spacer(minLength: 0)
+                // Smaller on a short screen, where the words need the room.
+                glowingArtwork(side: min(236, (innerHeight - controlsHeight) / unit - 336))
+                song(titleSize: 28, artistSize: 19, alignment: .center).padding(.top, 34 * unit)
+                Spacer(minLength: 0)
+                lyrics(24, upcoming: 2, alignment: .center)
+                Spacer(minLength: 0)
+            }
+            .padding(.bottom, controlsHeight)
+        }
+    }
+
+    private func glowingArtwork(side: CGFloat) -> some View {
+        artwork(radius: 14)
+            .frame(width: side * unit, height: side * unit)
+            .shadow(color: ink.opacity(0.5), radius: 38 * unit)
+    }
+
+    // MARK: - Night sky
+
+    private var stars: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 12 * unit) {
+                artwork(radius: 8).frame(width: 46 * unit, height: 46 * unit)
+                if let artist = track.artist, !artist.isEmpty {
+                    Text(artist)
+                        .font(.system(size: 18 * unit, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.8))
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                time(24)
+            }
+            Spacer(minLength: 0)
+            Text(track.title)
+                .font(.system(size: (isSideways ? 66 : 56) * unit, weight: .thin))
+                .lineLimit(isSideways ? 2 : 3)
+                .minimumScaleFactor(0.55)
+            Spacer(minLength: 0)
+            if isSideways {
+                lyrics(23).padding(.trailing, controlsWidth)
+            } else {
+                lyrics(25, upcoming: 2).padding(.bottom, controlsHeight)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    // MARK: - Turntable
+
+    @ViewBuilder
+    private var turntable: some View {
+        if isSideways {
+            HStack(spacing: 48 * unit) {
+                playingRecord(diameter: innerHeight)
+                VStack(alignment: .leading, spacing: 18 * unit) {
+                    song(titleSize: 32, artistSize: 19, alignment: .leading)
+                    lyrics(21)
+                }
+                .padding(.top, showsControls ? 34 * unit : 0)
+                .padding(.bottom, controlsHeight)
+            }
+            .frame(maxHeight: .infinity)
+            .overlay(alignment: .topTrailing) { time(24) }
+        } else {
+            // Partly off the screen, with whatever height the words leave it.
+            let diameter = min(size.width, innerHeight - controlsHeight - 284 * unit)
+            VStack(alignment: .leading, spacing: 0) {
+                Color.clear
+                    .frame(height: diameter)
+                    .overlay(alignment: .leading) {
+                        playingRecord(diameter: diameter).offset(x: -28 * unit - diameter * 0.28)
+                    }
+                    .overlay(alignment: .topTrailing) { time(24) }
+                Spacer(minLength: 0)
+                song(titleSize: 32, artistSize: 20, alignment: .leading)
+                lyrics(24, upcoming: 2).padding(.top, 20 * unit)
+            }
+            .padding(.bottom, controlsHeight)
+        }
+    }
+
+    private func playingRecord(diameter: CGFloat) -> some View {
+        TurningRecord(track: track, diameter: diameter, isTurning: isMoving)
+            .overlay { Tonearm(diameter: diameter, isDown: isPlaying || isStill) }
+    }
+
     // MARK: - Pieces
+
+    private func lyrics(_ points: CGFloat, upcoming: Int = 1, alignment: HorizontalAlignment = .leading) -> some View {
+        ListeningLyrics(size: points * unit, upcoming: upcoming, alignment: alignment, isStill: isStill)
+    }
 
     private func artwork(radius: CGFloat) -> some View {
         ArtworkView(
@@ -355,7 +517,7 @@ private struct ListeningClock<Content: View>: View {
 }
 
 /// Seconds of music, for movements that stop with it and carry on where they were.
-private struct PlaybackStopwatch {
+struct PlaybackStopwatch {
     private var counted: TimeInterval = 0
     private var startedAt: Date?
 

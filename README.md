@@ -44,7 +44,7 @@ Verodrome is a native iPhone, iPad and CarPlay music player for your self-hosted
 - **Gapless playback**, **crossfade** with an adjustable length, and **Replay Gain**.
 - An optional background that **takes its colors from the album art**.
 - **Customize Player**: reorder or hide the buttons in the bottom row, and show or hide the heart, rating stars, song info, artist, album title and icons. Fewer buttons are drawn larger.
-- **Listening screens** (iPhone, on by default): leave the full-screen player alone while music plays, or turn the phone sideways, and a full-screen view takes over. Five to choose from (cover, clock, turning record, sound animation and drifting colors), each with an upright and a sideways layout. Pick one, or let several take turns.
+- **Listening screens** (iPhone, on by default): leave the full-screen player alone while music plays, or turn the phone sideways, and a full-screen view takes over. Eight to choose from, each with an upright and a sideways layout: cover, clock, turning record, sound animation and drifting colors, and three that follow the lyrics (cover wall, night sky and turntable). Pick one, or let several take turns. Back, pause and next work right on the screen and can be hidden, the screens can be kept to a phone on its side, and a sideways one can be set to stay until the phone is turned upright.
 - Favorite, rate, add to playlist, start a radio, share, or go to the album or artist straight from the player.
 - **Combined heart and + button** (off by default): one tap makes the song a favorite, and the next opens your playlists with the heart beside them. The sleep timer gets a button of its own.
 - AirPlay and audio output picker.
@@ -123,7 +123,7 @@ Verodrome is a native iPhone, iPad and CarPlay music player for your self-hosted
 ### Diagnostics
 
 - **Event Log** with severity filters and export, for troubleshooting playback and sync.
-- **Chat with the maintainer** from Give Feedback or Contact Support, without an account and anonymous unless you give a name. Contact Support also links to Discord and GitHub.
+- **Give Feedback** opens a private chat with the maintainer, without an account and anonymous unless you give a name. Settings also links to GitHub, Discord and Buy Me a Coffee.
 
 ## Requirements
 

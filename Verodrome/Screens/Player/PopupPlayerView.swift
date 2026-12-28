@@ -215,7 +215,7 @@ struct PopupPlayerView: View {
 
             bottomActionBar
                 .padding(.horizontal)
-                .padding(.top, settings.playerLayout.buttons.isEmpty ? 0 : chrome.bottomBarTopPadding)
+                .padding(.top, chrome.bottomBarTopPadding)
                 .padding(.bottom, chrome.bottomBarBottomPadding)
                 .layoutPriority(1)
         }
@@ -640,6 +640,7 @@ struct PopupPlayerView: View {
         let size = BottomIconSize(chrome: chrome, buttonCount: buttons.count)
         return HStack(spacing: isGrouped ? chrome.bottomBarSpacing : 0) {
             if isSparse { Spacer(minLength: 0) }
+            if buttons.isEmpty { bottomBarMiddle(isGrouped: false) }
             ForEach(Array(buttons.enumerated()), id: \.element) { index, button in
                 if index == buttons.count / 2 {
                     bottomBarMiddle(isGrouped: isGrouped)
@@ -651,6 +652,9 @@ struct PopupPlayerView: View {
             }
         }
         .buttonStyle(.plain)
+        // The same for any number of buttons, none included, so that hiding some never moves
+        // what is above. Larger icons use a little of the padding.
+        .frame(height: chrome.bottomIconFrame)
         // The others make room for the countdown.
         .animation(.snappy, value: player.sleepTimerDeadline != nil)
     }

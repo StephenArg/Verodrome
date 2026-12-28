@@ -13,7 +13,7 @@
 		F2C8A6D4E1B7430995DA7302 /* MaintainerChatKeychain.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2C8A6D4E1B7430995DA7301 /* MaintainerChatKeychain.swift */; };
 		F2C8A6D4E1B7430995DA7402 /* MaintainerChatModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2C8A6D4E1B7430995DA7401 /* MaintainerChatModels.swift */; };
 		F2C8A6D4E1B7430995DA7502 /* Support.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2C8A6D4E1B7430995DA7501 /* Support.swift */; };
-		F2C8A6D4E1B7430995DA7602 /* ContactSupportView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2C8A6D4E1B7430995DA7601 /* ContactSupportView.swift */; };
+		F2C8A6D4E1B7430995DA7602 /* SupportSettingsSections.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2C8A6D4E1B7430995DA7601 /* SupportSettingsSections.swift */; };
 		F2C8A6D4E1B7430995DA7702 /* MaintainerChatView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2C8A6D4E1B7430995DA7701 /* MaintainerChatView.swift */; };
 		F2C8A6D4E1B7430995DA7802 /* MaintainerChatThreadView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2C8A6D4E1B7430995DA7801 /* MaintainerChatThreadView.swift */; };
 		F2C8A6D4E1B7430995DA7902 /* MaintainerChatTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2C8A6D4E1B7430995DA7901 /* MaintainerChatTests.swift */; };
@@ -252,6 +252,7 @@
 		A7F0C3E1B2D4A5968E7F2902 /* VisualizerPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7F0C3E1B2D4A5968E7F2901 /* VisualizerPanel.swift */; };
 		A7F0C3E1B2D4A5968E7F4402 /* ListeningScreenPresenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7F0C3E1B2D4A5968E7F4401 /* ListeningScreenPresenter.swift */; };
 		A7F0C3E1B2D4A5968E7F4302 /* ListeningScreenViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7F0C3E1B2D4A5968E7F4301 /* ListeningScreenViews.swift */; };
+		A7F0C3E1B2D4A5968E7F5302 /* ListeningScreenParts.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7F0C3E1B2D4A5968E7F5301 /* ListeningScreenParts.swift */; };
 		A7F0C3E1B2D4A5968E7F2802 /* VisualizerDisplay.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7F0C3E1B2D4A5968E7F2801 /* VisualizerDisplay.swift */; };
 		97E7997FCA7A636F9B4F3FC8 /* PlaylistEditView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6415B07E214BF608D25A26BA /* PlaylistEditView.swift */; };
 		98D72EBC6B42F3230C6096A6 /* PlaylistSelectorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3E37770E342A3B9A18E7617 /* PlaylistSelectorView.swift */; };
@@ -343,6 +344,7 @@
 		A7F0C3E1B2D4A5968E7F4602 /* PlayerLayoutSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7F0C3E1B2D4A5968E7F4601 /* PlayerLayoutSettings.swift */; };
 		A7F0C3E1B2D4A5968E7F4B02 /* AACSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7F0C3E1B2D4A5968E7F4B01 /* AACSupport.swift */; };
 		A7F0C3E1B2D4A5968E7F4102 /* ListeningScreenSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7F0C3E1B2D4A5968E7F4101 /* ListeningScreenSettings.swift */; };
+		A7F0C3E1B2D4A5968E7F5402 /* ListeningScreenRotation.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7F0C3E1B2D4A5968E7F5401 /* ListeningScreenRotation.swift */; };
 		A7F0C3E1B2D4A5968E7F2102 /* AccountAvatarFiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = A7F0C3E1B2D4A5968E7F2101 /* AccountAvatarFiles.swift */; };
 		DACA6820B6CBC837DBE51DBA /* DownloadCenterTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE0460F6EE14F8E42C0EE8D9 /* DownloadCenterTests.swift */; };
 		DB77F5F004A132AB4497F679 /* ProgressDownloadSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 45D0FCB094EF51F740603871 /* ProgressDownloadSession.swift */; };
@@ -469,7 +471,7 @@
 		F2C8A6D4E1B7430995DA7301 /* MaintainerChatKeychain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MaintainerChatKeychain.swift; sourceTree = "<group>"; };
 		F2C8A6D4E1B7430995DA7401 /* MaintainerChatModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MaintainerChatModels.swift; sourceTree = "<group>"; };
 		F2C8A6D4E1B7430995DA7501 /* Support.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Support.swift; sourceTree = "<group>"; };
-		F2C8A6D4E1B7430995DA7601 /* ContactSupportView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContactSupportView.swift; sourceTree = "<group>"; };
+		F2C8A6D4E1B7430995DA7601 /* SupportSettingsSections.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SupportSettingsSections.swift; sourceTree = "<group>"; };
 		F2C8A6D4E1B7430995DA7701 /* MaintainerChatView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MaintainerChatView.swift; sourceTree = "<group>"; };
 		F2C8A6D4E1B7430995DA7801 /* MaintainerChatThreadView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MaintainerChatThreadView.swift; sourceTree = "<group>"; };
 		F2C8A6D4E1B7430995DA7901 /* MaintainerChatTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MaintainerChatTests.swift; sourceTree = "<group>"; };
@@ -655,6 +657,7 @@
 		A7F0C3E1B2D4A5968E7F4601 /* PlayerLayoutSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerLayoutSettings.swift; sourceTree = "<group>"; };
 		A7F0C3E1B2D4A5968E7F4B01 /* AACSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AACSupport.swift; sourceTree = "<group>"; };
 		A7F0C3E1B2D4A5968E7F4101 /* ListeningScreenSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ListeningScreenSettings.swift; sourceTree = "<group>"; };
+		A7F0C3E1B2D4A5968E7F5401 /* ListeningScreenRotation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ListeningScreenRotation.swift; sourceTree = "<group>"; };
 		A7F0C3E1B2D4A5968E7F2101 /* AccountAvatarFiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountAvatarFiles.swift; sourceTree = "<group>"; };
 		6EC740620E33D52C3AD4CE20 /* Notifications.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Notifications.swift; sourceTree = "<group>"; };
 		6F846E6B2C8839192776A2F6 /* DeepLinkRouter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeepLinkRouter.swift; sourceTree = "<group>"; };
@@ -736,6 +739,7 @@
 		A7F0C3E1B2D4A5968E7F2901 /* VisualizerPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VisualizerPanel.swift; sourceTree = "<group>"; };
 		A7F0C3E1B2D4A5968E7F4401 /* ListeningScreenPresenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ListeningScreenPresenter.swift; sourceTree = "<group>"; };
 		A7F0C3E1B2D4A5968E7F4301 /* ListeningScreenViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ListeningScreenViews.swift; sourceTree = "<group>"; };
+		A7F0C3E1B2D4A5968E7F5301 /* ListeningScreenParts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ListeningScreenParts.swift; sourceTree = "<group>"; };
 		A7F0C3E1B2D4A5968E7F2801 /* VisualizerDisplay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VisualizerDisplay.swift; sourceTree = "<group>"; };
 		AD6E7BDA7A535FCCA42D5DC8 /* NavidromeVersionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NavidromeVersionTests.swift; sourceTree = "<group>"; };
 		AE9FAB3ACCBBD268155DA069 /* SyncView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyncView.swift; sourceTree = "<group>"; };
@@ -949,6 +953,7 @@
 				A7F0C3E1B2D4A5968E7F2901 /* VisualizerPanel.swift */,
 				A7F0C3E1B2D4A5968E7F4401 /* ListeningScreenPresenter.swift */,
 				A7F0C3E1B2D4A5968E7F4301 /* ListeningScreenViews.swift */,
+				A7F0C3E1B2D4A5968E7F5301 /* ListeningScreenParts.swift */,
 				A7F0C3E1B2D4A5968E7F2801 /* VisualizerDisplay.swift */,
 				08C787639EF6EA7F8FD4B3BA /* LyricsView.swift */,
 				431F01D0AF32B290818C7A49 /* PlayerControlView.swift */,
@@ -1306,6 +1311,7 @@
 				A7F0C3E1B2D4A5968E7F4601 /* PlayerLayoutSettings.swift */,
 				A7F0C3E1B2D4A5968E7F4B01 /* AACSupport.swift */,
 				A7F0C3E1B2D4A5968E7F4101 /* ListeningScreenSettings.swift */,
+				A7F0C3E1B2D4A5968E7F5401 /* ListeningScreenRotation.swift */,
 				A7F0C3E1B2D4A5968E7F2101 /* AccountAvatarFiles.swift */,
 				581F556F30F2F640396CD497 /* AppSettings.swift */,
 				4B35A788E75F930ED731A782 /* ObservableSettings.swift */,
@@ -1694,7 +1700,7 @@
 			isa = PBXGroup;
 			children = (
 				79C608D45C92BE99A40397C0 /* AboutSettingsView.swift */,
-				F2C8A6D4E1B7430995DA7601 /* ContactSupportView.swift */,
+				F2C8A6D4E1B7430995DA7601 /* SupportSettingsSections.swift */,
 				F2C8A6D4E1B7430995DA7701 /* MaintainerChatView.swift */,
 				F2C8A6D4E1B7430995DA7801 /* MaintainerChatThreadView.swift */,
 				12CFCA5177816C19517420BF /* AccountMenuView.swift */,
@@ -2035,6 +2041,7 @@
 				A7F0C3E1B2D4A5968E7F4602 /* PlayerLayoutSettings.swift in Sources */,
 				A7F0C3E1B2D4A5968E7F4B02 /* AACSupport.swift in Sources */,
 				A7F0C3E1B2D4A5968E7F4102 /* ListeningScreenSettings.swift in Sources */,
+				A7F0C3E1B2D4A5968E7F5402 /* ListeningScreenRotation.swift in Sources */,
 				A7F0C3E1B2D4A5968E7F2102 /* AccountAvatarFiles.swift in Sources */,
 				E5306A749C6D8A180D4D8005 /* AccountStore.swift in Sources */,
 				D6770CCBCE56B83818EEDC96 /* CredentialRecheck.swift in Sources */,
@@ -2169,7 +2176,7 @@
 			files = (
 				3367B68BEF5FDD4C4FED1EC2 /* AboutSettingsView.swift in Sources */,
 				F2C8A6D4E1B7430995DA7502 /* Support.swift in Sources */,
-				F2C8A6D4E1B7430995DA7602 /* ContactSupportView.swift in Sources */,
+				F2C8A6D4E1B7430995DA7602 /* SupportSettingsSections.swift in Sources */,
 				F2C8A6D4E1B7430995DA7702 /* MaintainerChatView.swift in Sources */,
 				F2C8A6D4E1B7430995DA7802 /* MaintainerChatThreadView.swift in Sources */,
 				6C687401BE3F8E1794470951 /* AccountMenuView.swift in Sources */,
@@ -2230,6 +2237,7 @@
 				A7F0C3E1B2D4A5968E7F2902 /* VisualizerPanel.swift in Sources */,
 				A7F0C3E1B2D4A5968E7F4402 /* ListeningScreenPresenter.swift in Sources */,
 				A7F0C3E1B2D4A5968E7F4302 /* ListeningScreenViews.swift in Sources */,
+				A7F0C3E1B2D4A5968E7F5302 /* ListeningScreenParts.swift in Sources */,
 				A7F0C3E1B2D4A5968E7F2802 /* VisualizerDisplay.swift in Sources */,
 				DE45F29CA6BF4EB95A95F538 /* LayoutSettingsView.swift in Sources */,
 				E9C9D5511E48C1D66A8F73C1 /* LibraryEditorView.swift in Sources */,

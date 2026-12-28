@@ -12,28 +12,45 @@ struct ListeningScreenSettingsView: View {
         Form {
             Section {
                 Toggle("Show Listening Screens", isOn: $settings.listeningScreens.isEnabled)
+                if settings.listeningScreens.isEnabled {
+                    Toggle("Show When Upright", isOn: $settings.listeningScreens.showsUpright.animation())
+                    Toggle("Playback Controls", isOn: $settings.listeningScreens.showsControls)
+                }
             } footer: {
-                Text("While music plays in the full-screen player and you leave your iPhone alone, a listening screen takes over with the song and the time. Tap it to go back. It stays away while lyrics are showing.")
+                Text("While music plays in the full-screen player and you leave your iPhone alone, a listening screen takes over with the song and the time. Tap it to go back. It stays away while lyrics are showing.\n\nWith Show When Upright off, that only happens with your iPhone on its side. Playback Controls are a back, a pause and a next button that work without closing the screen.")
             }
 
             if settings.listeningScreens.isEnabled {
-                Section {
-                    ForEach(ListeningScreen.allCases) { row($0, sideways: false) }
-                } header: {
-                    Text(settings.listeningScreens.separatesSideways ? "Upright" : "Screens")
-                } footer: {
-                    Text("Select one to always see that one, or several to go through them in turn.")
-                }
-
-                Section {
-                    Toggle("Choose Separately for Sideways", isOn: $settings.listeningScreens.separatesSideways.animation())
-                    if settings.listeningScreens.separatesSideways {
-                        ForEach(ListeningScreen.allCases) { row($0, sideways: true) }
+                if settings.listeningScreens.showsUpright {
+                    Section {
+                        ForEach(ListeningScreen.allCases) { row($0, sideways: false) }
+                    } header: {
+                        Text(settings.listeningScreens.separatesSideways ? "Upright" : "Screens")
+                    } footer: {
+                        screensFooter
                     }
-                } header: {
-                    Text("Sideways")
-                } footer: {
-                    Text("Every screen has a second layout for an iPhone on its side.")
+
+                    Section {
+                        stayToggle
+                        Toggle("Choose Separately for Sideways", isOn: $settings.listeningScreens.separatesSideways.animation())
+                        if settings.listeningScreens.separatesSideways {
+                            ForEach(ListeningScreen.allCases) { row($0, sideways: true) }
+                        }
+                    } header: {
+                        Text("Sideways")
+                    } footer: {
+                        Text("\(stayFooter)\n\nEvery screen has a second layout for an iPhone on its side.")
+                    }
+                } else {
+                    Section {
+                        ForEach(ListeningScreen.allCases) { row($0, sideways: true) }
+                    } header: {
+                        Text("Screens")
+                    } footer: {
+                        screensFooter
+                    }
+
+                    Section { stayToggle } footer: { Text(stayFooter) }
                 }
 
                 Section {
@@ -67,6 +84,16 @@ struct ListeningScreenSettingsView: View {
         }
     }
 
+    private var stayToggle: some View {
+        Toggle("Stay On When Touched", isOn: $settings.listeningScreens.staysWhenTouched)
+    }
+
+    private let stayFooter = "With Stay On When Touched, a tap doesn't close a sideways screen. Turn your iPhone upright to go back."
+
+    private var screensFooter: Text {
+        Text("Select one to always see that one, or several to go through them in turn. The ones marked \(Image(systemName: "text.quote")) follow the lyrics, so they only show for songs with timed lyrics. If you select nothing else, other songs get one of the rest at random.")
+    }
+
     /// One screen to leave in or take out. The last one left selected can't be taken out.
     private func row(_ screen: ListeningScreen, sideways: Bool) -> some View {
         let choices = settings.listeningScreens
@@ -78,8 +105,15 @@ struct ListeningScreenSettingsView: View {
             HStack(spacing: 14) {
                 picture(screen, sideways: sideways)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(screen.label)
-                        .foregroundStyle(.primary)
+                    HStack(spacing: 6) {
+                        Text(screen.label)
+                            .foregroundStyle(.primary)
+                        if screen.showsLyrics {
+                            Image(systemName: "text.quote")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
                     Text(screen.detail)
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -108,6 +142,7 @@ struct ListeningScreenSettingsView: View {
             animation: VisualizerStyle.allCases.first(where: settings.visualizer.styles.contains) ?? .bars,
             palette: VisualizerPalette(kind: .single(ink)),
             size: sideways ? CGSize(width: 104, height: 48) : CGSize(width: 48, height: 104),
+            showsControls: settings.listeningScreens.showsControls,
             isStill: true
         )
         .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
