@@ -75,6 +75,19 @@ public struct NavidromeIdMap: Codable, Sendable, Equatable {
         return out
     }
 
+    /// The same map for the ids used in file names and queues.
+    func forLocalIds(ofAccount key: String) -> NavidromeIdMap {
+        var copy = self
+        copy.entries = entries.map {
+            Entry(
+                kind: $0.kind,
+                oldId: ScopedID.make($0.oldId, account: key),
+                newId: ScopedID.make($0.newId, account: key)
+            )
+        }
+        return copy
+    }
+
     /// Inverse map for the epoch-regression path. Applying the returned pairs undoes
     /// the forward rewrite exactly, so a restored-from-backup Navidrome sees its old IDs
     /// again.

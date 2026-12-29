@@ -109,7 +109,17 @@ public actor LibraryMutationOutbox {
         }
     }
 
-    /// Replaces the queue after a flush attempt (successful prefix removed, rest kept).
+    /// Takes `head` off the front once it has been dealt with. Does nothing when something
+    /// else is in front by now: edits keep arriving while one is being sent, and a newer
+    /// favorite for the same song replaces the queued one.
+    public func settleFirst(_ head: PendingLibraryMutation) {
+        loadIfNeeded()
+        guard pending.first == head else { return }
+        pending.removeFirst()
+        persist()
+    }
+
+    /// Replaces the whole queue.
     public func replaceAll(_ mutations: [PendingLibraryMutation]) {
         loadIfNeeded()
         pending = mutations

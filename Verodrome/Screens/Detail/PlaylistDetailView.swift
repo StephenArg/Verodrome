@@ -16,6 +16,9 @@ struct PlaylistDetailView: View {
     /// Always the playlist's own order: removing and reordering address the server by
     /// position in it.
     @State private var entries: [PlaylistRowItem] = []
+    /// The playlist as last loaded into `entries`. Edits are sent along with it, because the
+    /// playlist can have changed since: from the player, or on another device.
+    @State private var loadedSongs: [Song] = []
     /// `entries` in the chosen sort. Kept alongside rather than computed, since this
     /// screen redraws on every download progress tick.
     @State private var displayedEntries: [PlaylistRowItem] = []
@@ -27,7 +30,16 @@ struct PlaylistDetailView: View {
     @State private var artworkTint: ArtworkTint?
     @State private var editMode: EditMode = .inactive
     @State private var selection: Set<PlaylistRowItem.ID> = []
+    /// The order dragged into place that hasn't been sent yet. Only a drag sets this. Leaving
+    /// the screen used to send whatever it showed, which put back an outdated playlist.
+    @State private var unsentOrder: [Song]?
     @State private var reorderTask: Task<Void, Never>?
+    /// The edit sent last. The next one waits for it: both backends reorder by clearing the
+    /// playlist and adding everything again, which nothing else may come in between of.
+    @State private var lastEdit: Task<Void, Never>?
+    @State private var editsUnderWay = 0
+    @State private var needsReload = false
+    @State private var refreshTask: Task<Void, Never>?
     @State private var isMutating = false
     /// False until the open-sync finishes, so an empty playlist can say "No Songs"
     /// instead of spinning on "Loading songs…".
@@ -91,8 +103,8 @@ struct PlaylistDetailView: View {
         let query = filterQuery
         guard !query.isEmpty else { return displayedEntries }
         return displayedEntries.filter {
-            $0.song.title.localizedCaseInsensitiveContains(query)
-                || $0.song.displayArtist.localizedCaseInsensitiveContains(query)
+            $0.song.title.localizedStandardContains(query)
+                || $0.song.displayArtist.localizedStandardContains(query)
         }
     }
 
@@ -100,7 +112,7 @@ struct PlaylistDetailView: View {
         guard let playlist = playlists.first else { return false }
         return playlist.isEditable
             && !playlist.isSmart
-            && !LibraryActions.shared.playlistsRejectedByServer.contains(playlist.remoteId)
+            && !LibraryActions.shared.playlistsRejectedByServer.contains(playlist.scopedId)
     }
 
     private var isEditing: Bool { editMode.isEditing && canEditPlaylist }
@@ -116,7 +128,7 @@ struct PlaylistDetailView: View {
                     DetailHeader(
                         title: playlist.name,
                         subtitle: headerSubtitle(for: playlist),
-                        artworkURL: playlist.displayArtworkToken,
+                        artworkURL: playlist.displayCoverID,
                         tintToken: backgroundArtworkToken,
                         symbol: "music.note.house.fill",
                         favorite: DetailHeaderFavorite(
@@ -182,13 +194,7 @@ struct PlaylistDetailView: View {
         .animation(.easeOut(duration: 0.2), value: showsStickyFilterBar)
         .onDetailListScrollOffset(handleScroll)
         .sheet(isPresented: $showPlaylistSelector) {
-            PlaylistSelectorView { destination in
-                let tracks = displayedSongs
-                Task {
-                    try? await LibraryActions.shared.addSongs(tracks, to: destination)
-                    ActionToast.addedToPlaylist(destination.name)
-                }
-            }
+            PlaylistSelectorView(songs: displayedSongs)
         }
         .sheet(isPresented: $showRename) {
             NavigationStack {
@@ -203,23 +209,25 @@ struct PlaylistDetailView: View {
         .task(id: backgroundArtworkToken) {
             artworkTint = await ArtworkTintResolver.shared.tint(for: nil, token: backgroundArtworkToken)
         }
-        .task(id: playlists.first?.remoteId) {
+        .task(id: playlists.first?.compoundRemoteId) {
             hasFinishedLoadingSongs = false
             guard let playlist = playlists.first else {
                 hasFinishedLoadingSongs = true
                 return
             }
             loadSongs(for: playlist)
-            guard let remoteId = playlists.first?.remoteId else {
-                hasFinishedLoadingSongs = true
-                return
-            }
-            try? await VerodromeKit.shared.ensureActiveLibrarySyncer()?.sync(playlistId: remoteId)
-            // Don't clobber an in-progress edit with the server pull.
-            if !isEditing, let playlist = playlists.first {
-                loadSongs(for: playlist)
-            }
+            let account = playlist.accountKey
+            let remoteId = playlist.remoteId
+            let syncer = try? await VerodromeKit.shared.ensureLibrarySyncer(forAccount: account)
+            // Edits still waiting for the server would be missing from what it sends.
+            if let account { await VerodromeKit.shared.session(forAccount: account)?.mutationSyncer?.flush() }
+            try? await syncer?.sync(playlistId: remoteId)
+            refreshIfChanged()
             hasFinishedLoadingSongs = true
+        }
+        // A song added or removed elsewhere in the app, such as from the player on top.
+        .onReceive(NotificationCenter.default.publisher(for: .playlistItemsChanged)) { _ in
+            Task { @MainActor in scheduleRefresh() }
         }
         .onChange(of: sort) { _, _ in
             applySort()
@@ -231,7 +239,7 @@ struct PlaylistDetailView: View {
             }
         }
         .onDisappear {
-            flushReorderIfNeeded()
+            sendUnsentOrder()
         }
     }
 
@@ -254,12 +262,12 @@ struct PlaylistDetailView: View {
                 EntityRow(
                     title: song.title,
                     subtitle: song.displayArtist,
-                    artworkURL: song.displayArtworkToken,
-                    isPlaying: nowPlaying.currentItem?.playableId == song.remoteId,
+                    artworkURL: song.displayCoverID,
+                    isPlaying: nowPlaying.currentItem?.playableId == song.playableId,
                     trailing: trailingText(for: song),
                     trailingRating: sort == .ratingHighest ? song.rating : nil,
                     downloadStatus: downloadCenter.status(
-                        for: song.remoteId,
+                        for: song.playableId,
                         isDownloaded: song.isDownloadedLocally
                     ),
                     isExplicit: song.isLyricsExplicit
@@ -269,12 +277,12 @@ struct PlaylistDetailView: View {
                     EntityRow(
                         title: song.title,
                         subtitle: song.displayArtist,
-                        artworkURL: song.displayArtworkToken,
-                        isPlaying: nowPlaying.currentItem?.playableId == song.remoteId,
+                        artworkURL: song.displayCoverID,
+                        isPlaying: nowPlaying.currentItem?.playableId == song.playableId,
                         trailing: trailingText(for: song),
                         trailingRating: sort == .ratingHighest ? song.rating : nil,
                         downloadStatus: downloadCenter.status(
-                            for: song.remoteId,
+                            for: song.playableId,
                             isDownloaded: song.isDownloadedLocally
                         ),
                         isExplicit: song.isLyricsExplicit
@@ -338,9 +346,10 @@ struct PlaylistDetailView: View {
                     shareSubject: ShareSubject(
                         resourceType: .playlist,
                         resourceIds: [playlist.remoteId],
+                        accountKey: playlist.accountKey,
                         title: playlist.name,
                         subtitle: entries.count == 1 ? "1 song" : "\(entries.count) songs",
-                        artwork: playlist.artworkToken.map { ArtworkRef(id: $0, kind: .playlist) }
+                        artwork: playlist.coverID.map { ArtworkRef(id: $0, kind: .playlist) }
                     ),
                     onRename: { showRename = true },
                     onToggleDownload: togglePlaylistDownload,
@@ -452,22 +461,19 @@ struct PlaylistDetailView: View {
 
     private func remove(at offsets: IndexSet) {
         guard let playlist = playlists.first, !offsets.isEmpty else { return }
+        // The positions are ones in the order on screen, so that has to go first.
+        sendUnsentOrder()
         let indices = Array(offsets)
+        let shown = songs
         entries.remove(atOffsets: offsets)
         applySort()
         selection.removeAll()
         isMutating = true
-        Task {
+        runEdit {
             defer { isMutating = false }
             do {
-                try await LibraryActions.shared.removeSongs(at: indices, from: playlist)
-                if let playlist = playlists.first {
-                    loadSongs(for: playlist)
-                }
+                try await LibraryActions.shared.removeSongs(at: indices, from: playlist, shown: shown)
             } catch {
-                if let playlist = playlists.first {
-                    loadSongs(for: playlist)
-                }
                 if LibraryActions.shared.notePlaylistEditRejected(playlist, error: error) {
                     ActionToast.show("\(playlist.name) can't be edited")
                     editMode = .inactive
@@ -475,6 +481,7 @@ struct PlaylistDetailView: View {
                     ActionToast.show("Couldn't remove from \(playlist.name)")
                 }
             }
+            return true
         }
     }
 
@@ -483,50 +490,77 @@ struct PlaylistDetailView: View {
             editMode = .inactive
             selection.removeAll()
         }
-        flushReorderIfNeeded()
+        sendUnsentOrder()
+        refreshIfChanged()
     }
 
     private func scheduleReorderCommit() {
-        guard playlists.first != nil else { return }
-        let ordered = entries.map(\.song)
+        unsentOrder = songs
         reorderTask?.cancel()
         reorderTask = Task {
             // Coalesce rapid drag adjustments — both backends clear then re-add.
             try? await Task.sleep(for: .milliseconds(450))
             guard !Task.isCancelled else { return }
-            await commitReorder(songs: ordered)
+            sendUnsentOrder()
         }
     }
 
-    /// Sends any outstanding local order to the server. Used after the debounce window
-    /// and when leaving edit mode so a final drag isn't abandoned.
-    private func flushReorderIfNeeded() {
+    /// Sends the order dragged into place, if there is one that hasn't gone out. Used after the
+    /// debounce window, and when leaving edit mode or the screen so a final drag isn't abandoned.
+    private func sendUnsentOrder() {
         reorderTask?.cancel()
-        guard let playlist = playlists.first else { return }
-        let ordered = entries.map(\.song)
-        let currentIds = playlist.items
-            .sorted { $0.order < $1.order }
-            .compactMap { $0.song?.remoteId }
-        guard currentIds != ordered.map(\.remoteId) else { return }
-        Task { await commitReorder(songs: ordered) }
+        guard let ordered = unsentOrder, let playlist = playlists.first else { return }
+        unsentOrder = nil
+        let shown = loadedSongs
+        runEdit {
+            do {
+                try await LibraryActions.shared.reorderPlaylist(playlist, songs: ordered, shown: shown)
+                return !isEditing
+            } catch {
+                if LibraryActions.shared.notePlaylistEditRejected(playlist, error: error) {
+                    ActionToast.show("\(playlist.name) can't be edited")
+                    editMode = .inactive
+                } else {
+                    ActionToast.show("Couldn't reorder \(playlist.name)")
+                }
+                return true
+            }
+        }
     }
 
-    private func commitReorder(songs ordered: [Song]) async {
-        guard let playlist = playlists.first else { return }
-        do {
-            try await LibraryActions.shared.reorderPlaylist(playlist, songs: ordered)
-            guard !isEditing, let playlist = playlists.first else { return }
+    /// Runs one edit after another. `edit` returns whether the list should be loaded again,
+    /// which waits until no drag or other edit is on its way: it would undo those on screen.
+    private func runEdit(_ edit: @escaping @MainActor () async -> Bool) {
+        editsUnderWay += 1
+        let previous = lastEdit
+        lastEdit = Task { @MainActor in
+            await previous?.value
+            if await edit() { needsReload = true }
+            editsUnderWay -= 1
+            guard needsReload, isIdle, let playlist = playlists.first else { return }
             loadSongs(for: playlist)
-        } catch {
-            if let playlist = playlists.first {
-                loadSongs(for: playlist)
-            }
-            if LibraryActions.shared.notePlaylistEditRejected(playlist, error: error) {
-                ActionToast.show("\(playlist.name) can't be edited")
-                editMode = .inactive
-            } else {
-                ActionToast.show("Couldn't reorder \(playlist.name)")
-            }
+        }
+    }
+
+    private var isIdle: Bool { editsUnderWay == 0 && unsentOrder == nil }
+
+    /// Loads the songs again if the playlist changed behind this screen's back, unless that
+    /// would get in the way of an edit.
+    private func refreshIfChanged() {
+        guard !isEditing, isIdle, let playlist = playlists.first else { return }
+        guard let current = try? LibraryActions.shared.orderedSongs(of: playlist),
+              current.map(\.remoteId) != loadedSongs.map(\.remoteId)
+        else { return }
+        loadSongs(for: playlist)
+    }
+
+    /// A sync says once per playlist that something changed, so this waits for the last one.
+    private func scheduleRefresh() {
+        refreshTask?.cancel()
+        refreshTask = Task {
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled else { return }
+            refreshIfChanged()
         }
     }
 
@@ -535,13 +569,14 @@ struct PlaylistDetailView: View {
     /// Prefer the playlist's own cover; fall back to the first song so the
     /// screen still gets an artwork-derived tint when the playlist has no art.
     private var backgroundArtworkToken: String? {
-        if let token = playlists.first?.artworkToken, !token.isEmpty { return token }
-        return songs.first?.artworkToken
+        if let token = playlists.first?.coverID, !token.isEmpty { return token }
+        return songs.first?.coverID
     }
 
     private func loadSongs(for playlist: Playlist) {
-        let ordered = playlist.items.sorted { $0.order < $1.order }.compactMap(\.song)
-        entries = ordered.map { PlaylistRowItem(song: $0) }
+        needsReload = false
+        loadedSongs = (try? LibraryActions.shared.orderedSongs(of: playlist)) ?? loadedSongs
+        entries = loadedSongs.map { PlaylistRowItem(song: $0) }
         applySort()
     }
 

@@ -1,15 +1,5 @@
 import SwiftUI
-
-enum AppRoute: Hashable {
-    case album(String)
-    case artist(String)
-    case playlist(String)
-    case podcast(String)
-    case genre(String)
-    case song(String)
-    case settings
-    case search
-}
+import VerodromeKit
 
 enum LaunchPhase: Equatable {
     /// Before the stored account has been checked. Starting on `.login` instead showed
@@ -27,7 +17,12 @@ enum PlayerDestination: Hashable {
 
 @MainActor
 final class AppRouter: ObservableObject {
-    @Published var path = NavigationPath()
+    /// A section a link asked for, until the tab bar or the sidebar has gone to it.
+    @Published var requestedSection: RootTabItem?
+    /// The same for a section that isn't in either, which opens in a sheet.
+    @Published var sectionInSheet: RootTabItem?
+    /// What a link asked to search for, until the search screen has picked it up.
+    @Published var searchRequest: String?
     @Published var launchPhase: LaunchPhase = .loading
     @Published var showFullPlayer = false
     /// Destinations pushed on the full player (artist name, album title, …).
@@ -62,11 +57,15 @@ final class AppRouter: ObservableObject {
         playerDestinations = next
     }
 
-    func push(_ route: AppRoute) {
-        path.append(route)
-    }
-
-    func popToRoot() {
-        path = NavigationPath()
+    /// Goes to a section, from wherever the app is.
+    func show(_ section: RootTabItem) {
+        showFullPlayer = false
+        playerDestinations = []
+        sectionInSheet = nil
+        if SettingsStore.shared.enabledRootTabs.contains(section) {
+            requestedSection = section
+        } else {
+            sectionInSheet = section
+        }
     }
 }

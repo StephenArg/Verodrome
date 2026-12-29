@@ -98,7 +98,7 @@ struct ArtistsView: View {
             let subtitle = item.subtitle.isEmpty
                 ? "\(max(artist.albumCount, artist.albums.count)) albums · \(max(artist.songCount, artist.songs.count)) songs"
                 : item.subtitle
-            let artwork = artist.artworkToken ?? artist.albums.first?.artworkToken
+            let artwork = artist.coverID ?? artist.albums.first?.coverID
             actions.append(UIAction(
                 title: "Share",
                 image: UIImage(systemName: "square.and.arrow.up")
@@ -107,6 +107,7 @@ struct ArtistsView: View {
                     ShareSubject(
                         resourceType: .artist,
                         resourceIds: [artist.remoteId],
+                        accountKey: artist.accountKey,
                         title: artist.name,
                         subtitle: subtitle,
                         artwork: artwork.map { ArtworkRef(id: $0, kind: .artist) }
@@ -144,9 +145,9 @@ struct ArtistsView: View {
     private static func loadRoleOptions() async -> [ArtistRoleFilter] {
         let stored = try? await PersistentStorage.shared.backgroundActor.perform { context in
             var descriptor = FetchDescriptor<Artist>(predicate: #Predicate<Artist> { $0.rolesRaw != "" })
-            descriptor.propertiesToFetch = [\.rolesRaw]
+            descriptor.propertiesToFetch = [\.rolesRaw, \.compoundRemoteId]
             var roles = Set<String>()
-            for artist in try context.fetch(descriptor) {
+            for artist in try context.fetch(descriptor) where LibraryScope.current.includes(artist) {
                 for role in artist.rolesRaw.split(separator: "|") {
                     roles.insert(String(role))
                 }
@@ -166,13 +167,16 @@ struct ArtistsView: View {
                     limit: request.limit,
                     matching: predicate(for: request)
                 )
-                let snapshots = artists.map { artist in
-                    LibraryRowSnapshot(
+                let snapshots = LibraryScope.current.groupedByName(artists, name: \.sortName).map { artists in
+                    let artist = artists[0]
+                    let albumCount = artists.reduce(0) { $0 + $1.albumCount }
+                    let songCount = artists.reduce(0) { $0 + $1.songCount }
+                    return LibraryRowSnapshot(
                         id: artist.compoundRemoteId,
                         sectionKey: (artist.sortName.isEmpty ? artist.name : artist.sortName).sectionInitial,
                         title: artist.name,
-                        subtitle: "\(artist.albumCount) albums · \(artist.songCount) songs",
-                        artworkToken: artist.artworkToken,
+                        subtitle: "\(albumCount) albums · \(songCount) songs",
+                        artworkToken: artists.lazy.compactMap(\.coverID).first,
                         symbol: "person.fill"
                     )
                 }

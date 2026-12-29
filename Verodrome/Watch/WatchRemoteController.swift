@@ -68,7 +68,7 @@ final class WatchRemoteController: NSObject {
         case .list(let list):
             return .items(catalog.items(for: list))
         case .play(let item, let list):
-            return catalog.play(item, from: list) ? .started : .failed(.notFound)
+            return await catalog.play(item, from: list) ? .started : .failed(.notFound)
         case .shuffleAll:
             // Shuffle All asks the server for random songs, so it needs the syncer that
             // start-up finds after the library is ready.
@@ -85,19 +85,7 @@ final class WatchRemoteController: NSObject {
     /// round trip to the server, carries on without holding up the answer: the watch
     /// gives up on a reply after a few seconds.
     private func ensureLibraryStarted() async {
-        let kit = VerodromeKit.shared
-        if !kit.isInitialized {
-            // The app's own launch task does this before `initialize()`. When this
-            // request is what launched the app there is no launch task, so do it here.
-            // If the launch task is already running, `initialize()` joins it.
-            PersistentStorage.shared.configureMainContext()
-            Task { await kit.initialize() }
-            // `initialize()` sets `isInitialized` before its server round trip.
-            let deadline = Date.now.addingTimeInterval(20)
-            while !kit.isInitialized, Date.now < deadline {
-                try? await Task.sleep(for: .milliseconds(50))
-            }
-        }
+        await LibraryStartup.ensureStarted()
         libraryDidStart()
     }
 

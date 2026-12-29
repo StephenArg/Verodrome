@@ -199,10 +199,14 @@ struct RootTabBottomInset: UIViewRepresentable {
 /// push with destination links, which a path cannot pop.
 @MainActor
 enum RootTabReselect {
+    static func popToRoot() {
+        selectedStack()?.popToRootViewController(animated: true)
+    }
+
     static func popToRootOrScrollToTop() {
         guard let stack = selectedStack() else { return }
         if stack.viewControllers.count > 1 {
-            stack.popToRootViewController(animated: true)
+            popToRoot()
         } else if let scrollView = firstScrollView(in: stack.topViewController?.view) {
             let top = CGPoint(x: scrollView.contentOffset.x, y: -scrollView.adjustedContentInset.top)
             scrollView.setContentOffset(top, animated: true)

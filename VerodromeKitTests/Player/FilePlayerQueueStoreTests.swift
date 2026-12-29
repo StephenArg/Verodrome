@@ -6,6 +6,7 @@ final class FilePlayerQueueStoreTests: XCTestCase {
 
     override func setUpWithError() throws {
         try super.setUpWithError()
+        useIdsWithoutAccounts()
         directory = URL.temporaryQueueDirectory()
     }
 

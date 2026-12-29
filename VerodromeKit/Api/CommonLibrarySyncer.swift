@@ -32,6 +32,8 @@ public enum CommonLibrarySyncer {
         do {
             try await ingestor.beginSync()
             try await pull()
+            // A cancelled pull has seen part of the library, and the rest would be pruned.
+            try Task.checkCancellation()
             try await ingestor.finishSync()
         } catch {
             try? await ingestor.cancelSync()
@@ -48,6 +50,7 @@ public enum CommonLibrarySyncer {
         var offset = 0
 
         while true {
+            try Task.checkCancellation()
             let page = try await fetch(offset, pageSize)
             all.append(contentsOf: page)
             guard page.count >= pageSize else { break }
@@ -55,6 +58,20 @@ public enum CommonLibrarySyncer {
         }
 
         return all
+    }
+
+    /// Runs a part of a sync that not every server can answer. Being cancelled is no such
+    /// answer, and is passed on.
+    public static func optional(
+        _ part: () async throws -> Void,
+        unsupported: () -> Void = {}
+    ) async throws {
+        do {
+            try await part()
+        } catch {
+            try Task.checkCancellation()
+            unsupported()
+        }
     }
 
     /// How many album-detail requests a Home prefetch keeps in flight at once.
@@ -134,4 +151,24 @@ public enum CommonLibrarySyncer {
         }
         report(progress, message, fraction: LibrarySyncPhase.tracks.overall(Double(completed) / Double(total)))
     }
+}
+
+/// Keeps track of a walk through all songs of a server, to tell afterwards whether it saw every
+/// one of them. Songs that come and go meanwhile shift the pages, and the one that slipped
+/// through would be taken for deleted.
+struct SongListing {
+    private(set) var songs = Set<String>()
+    private var rows = Set<String>()
+    private var totals = Set<Int>()
+
+    /// - Parameters:
+    ///   - rows: every song of a page, as the server counts them.
+    ///   - songs: those of them it can still play.
+    mutating func add(rows: [String], songs: [String], total: Int?) {
+        self.rows.formUnion(rows)
+        self.songs.formUnion(songs)
+        if let total { totals.insert(total) }
+    }
+
+    var isComplete: Bool { totals.count == 1 && totals.first == rows.count }
 }

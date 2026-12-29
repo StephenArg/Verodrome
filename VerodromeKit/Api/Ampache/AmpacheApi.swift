@@ -3,6 +3,10 @@ import Foundation
 
 public final class AmpacheApi: BackendApi, @unchecked Sendable {
     private let server: AmpacheServerApi
+    /// See `BackendProxy.id`.
+    var owner: UUID? {
+        didSet { server.owner = owner }
+    }
 
     /// Whether sharing is switched on can only be learned by calling, and an admin can't
     /// change it without a restart, so the answer is settled once per session.
@@ -13,6 +17,15 @@ public final class AmpacheApi: BackendApi, @unchecked Sendable {
 
     public init(session: Session = .default) {
         server = AmpacheServerApi(session: session)
+    }
+
+    private init(server: AmpacheServerApi) {
+        self.server = server
+    }
+
+    /// Over a plain session configuration, so tests can stub the server.
+    convenience init(configuration: URLSessionConfiguration) {
+        self.init(server: AmpacheServerApi(configuration: configuration))
     }
 
     public func authenticate(credentials: LoginCredentials) async throws {
@@ -27,11 +40,11 @@ public final class AmpacheApi: BackendApi, @unchecked Sendable {
     }
 
     public func generateStreamURL(for playable: PlayableRef, maxBitrate: Int?, format: StreamFormat?) -> URL? {
-        server.streamURL(for: playable.id, maxBitrate: maxBitrate, format: format)
+        server.streamURL(for: playable.id, kind: playable.kind, maxBitrate: maxBitrate, format: format)
     }
 
     public func generateDownloadURL(for playable: PlayableRef, maxBitrate: Int?, format: StreamFormat?) -> URL? {
-        server.downloadURL(for: playable.id, maxBitrate: maxBitrate, format: format)
+        server.downloadURL(for: playable.id, kind: playable.kind, maxBitrate: maxBitrate, format: format)
     }
 
     public func generateArtworkURL(for artwork: ArtworkRef, size: Int?) -> URL? {
@@ -57,6 +70,10 @@ public final class AmpacheApi: BackendApi, @unchecked Sendable {
 
     public func ping() async throws {
         try await server.ping()
+    }
+
+    public func refreshSessionIfNeeded() async throws {
+        try await server.refreshSessionIfNeeded()
     }
 
     public var sharing: ShareManaging? { self }

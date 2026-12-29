@@ -4,7 +4,7 @@ public struct LoginCredentials: Sendable, Equatable {
     public var serverURL: URL
     public var username: String
     public var password: String
-    /// When set, login skips auto-detection and tries this dialect first.
+    /// The dialect login tries first.
     public var preferredApiType: BackendApiType?
 
     public init(

@@ -12,6 +12,9 @@ final class CarPlayCatalog {
     var onOpenNowPlaying: (() -> Void)?
     private weak var queueTemplate: CPListTemplate?
     private weak var playlistMembershipTemplate: CPListTemplate?
+    /// The song the add-to-playlist list was opened for. It stays that song's list when the
+    /// next one starts.
+    private var membershipSongId: String?
     private var playlistToggleInFlight: Set<String> = []
     /// Counts the lists opened from the Library tab. Only the latest one is shown.
     var listRequest = 0
@@ -50,8 +53,8 @@ final class CarPlayCatalog {
         let playlists = homePlaylists()
         var requests: [(token: String?, kind: ArtworkKind)] = []
         requests.append(contentsOf: recents.map { ($0.artworkToken, $0.artworkKind) })
-        requests.append(contentsOf: added.map { ($0.artworkToken, .album) })
-        requests.append(contentsOf: playlists.map { ($0.displayArtworkToken, .playlist) })
+        requests.append(contentsOf: added.map { ($0.coverID, .album) })
+        requests.append(contentsOf: playlists.map { ($0.displayCoverID, .playlist) })
         let images = await CarPlayArtwork.loadCovers(requests, size: ArtworkPixelSize.grid)
         let recentsArt = Array(images.prefix(recents.count))
         let addedArt = Array(images.dropFirst(recents.count).prefix(added.count))
@@ -80,10 +83,10 @@ final class CarPlayCatalog {
             add(tile.artworkToken, kind: tile.artworkKind, size: ArtworkPixelSize.grid)
         }
         for album in newestAlbums().prefix(homeStripCap) {
-            add(album.artworkToken, kind: .album, size: ArtworkPixelSize.grid)
+            add(album.coverID, kind: .album, size: ArtworkPixelSize.grid)
         }
         for playlist in homePlaylists() {
-            add(playlist.displayArtworkToken, kind: .playlist, size: ArtworkPixelSize.grid)
+            add(playlist.displayCoverID, kind: .playlist, size: ArtworkPixelSize.grid)
         }
         for recent in resolvedRecents() {
             add(recent.artworkToken, kind: recent.artworkKind, size: ArtworkPixelSize.thumbnail)
@@ -109,9 +112,9 @@ final class CarPlayCatalog {
             recents: recents,
             recentsArt: recents.map { cover($0.artworkToken, $0.artworkKind) },
             added: added,
-            addedArt: added.map { cover($0.artworkToken, .album) },
+            addedArt: added.map { cover($0.coverID, .album) },
             playlists: playlists,
-            playlistArt: playlists.map { cover($0.displayArtworkToken, .playlist) }
+            playlistArt: playlists.map { cover($0.displayCoverID, .playlist) }
         )
     }
 
@@ -164,10 +167,7 @@ final class CarPlayCatalog {
     }
 
     private func homePlaylists() -> [Playlist] {
-        guard let account = catalogAccount(),
-              let playlists = try? catalogRepository().fetchPlaylists(account: account)
-        else { return [] }
-        return Array(playlists.prefix(homeStripCap))
+        Array(playlists().prefix(homeStripCap))
     }
 
     func makeRecentsTemplate() -> CPListTemplate {
@@ -273,12 +273,12 @@ final class CarPlayCatalog {
         VerodromeKit.shared.repository() ?? LibraryRepository(storage: PersistentStorage.shared)
     }
 
-    func catalogAccount() -> Account? {
-        if let account = try? VerodromeKit.shared.activeAccount() {
-            return account
-        }
-        guard let key = AccountStore.shared.activeAccountKey() else { return nil }
-        return try? catalogRepository().fetchAccount(key: key)
+    var isSignedIn: Bool { AccountStore.shared.activeAccountKey() != nil }
+
+    /// Favorites first, as on the phone.
+    private func playlists() -> [Playlist] {
+        guard isSignedIn else { return [] }
+        return (try? catalogRepository().fetchPlaylists(in: LibraryScope.current)) ?? []
     }
 
     private func makeShuffleAllItem() -> CPListItem {
@@ -296,12 +296,12 @@ final class CarPlayCatalog {
         return shuffle
     }
 
-    private func playHomeTile(_ tile: ResolvedRecent) {
+    private func playHomeTile(_ tile: ResolvedRecent) async {
         switch tile.kind {
         case .album:
-            playAlbum(compoundRemoteId: tile.compoundRemoteId)
+            await playAlbum(compoundRemoteId: tile.compoundRemoteId)
         case .playlist:
-            playPlaylist(compoundRemoteId: tile.compoundRemoteId)
+            await playPlaylist(compoundRemoteId: tile.compoundRemoteId)
         }
     }
 
@@ -313,17 +313,14 @@ final class CarPlayCatalog {
             guard seen.insert(tile.id).inserted else { return }
             pool.append(tile)
         }
-        if let account = catalogAccount(),
-           let playlists = try? catalogRepository().fetchPlaylists(account: account) {
-            for playlist in playlists {
-                append(ResolvedRecent(playlist: playlist))
-            }
+        for playlist in playlists() {
+            append(ResolvedRecent(playlist: playlist))
         }
         for album in newestAlbums() {
             append(ResolvedRecent(album: album))
         }
         if pool.count < count {
-            for album in allAlbums().prefix(80) {
+            for album in someAlbums(80) {
                 append(ResolvedRecent(album: album))
             }
         }
@@ -348,7 +345,7 @@ final class CarPlayCatalog {
             },
             onSelect: { [weak self] index in
                 if ids.indices.contains(index) {
-                    self?.playAlbum(compoundRemoteId: ids[index])
+                    await self?.playAlbum(compoundRemoteId: ids[index])
                 }
             },
             onSeeAll: { [weak self] in self?.pushNewestAlbums() }
@@ -364,7 +361,7 @@ final class CarPlayCatalog {
             subtitles: tiles.map(\.subtitle),
             onSelect: { [weak self] index in
                 if tiles.indices.contains(index) {
-                    self?.playHomeTile(tiles[index])
+                    await self?.playHomeTile(tiles[index])
                 }
             },
             onSeeAll: { [weak self] in self?.pushRecents() }
@@ -381,7 +378,7 @@ final class CarPlayCatalog {
             subtitles: playlists.map { ResolvedRecent.artistLine(from: $0) },
             onSelect: { [weak self] index in
                 if ids.indices.contains(index) {
-                    self?.playPlaylist(compoundRemoteId: ids[index])
+                    await self?.playPlaylist(compoundRemoteId: ids[index])
                 }
             },
             onSeeAll: { [weak self] in Task { await self?.pushPlaylists() } }
@@ -410,7 +407,7 @@ final class CarPlayCatalog {
         images: [UIImage],
         titles: [String],
         subtitles: [String?],
-        onSelect: @escaping (Int) -> Void,
+        onSelect: @escaping @MainActor (Int) async -> Void,
         onSeeAll: @escaping () -> Void
     ) -> CPListImageRowItem {
         let capped = min(images.count, cap(for: style))
@@ -461,8 +458,10 @@ final class CarPlayCatalog {
             completion()
         }
         row.listImageRowHandler = { _, index, completion in
-            onSelect(index)
-            completion()
+            Task { @MainActor in
+                await onSelect(index)
+                completion()
+            }
         }
         return row
     }
@@ -495,18 +494,19 @@ final class CarPlayCatalog {
     }
 
     func pushPodcasts() {
-        guard let account = try? VerodromeKit.shared.activeAccount(),
-              let podcasts = try? VerodromeKit.shared.repository()?.fetchPodcasts(account: account) else {
+        guard isSignedIn, let podcasts = try? LibraryScope.current.fetch(
+            FetchDescriptor<Podcast>(sortBy: [SortDescriptor(\.sortTitle)]), in: catalogRepository().context
+        ) else {
             pushEmpty(title: "Podcasts")
             return
         }
         let items: [CPListItem] = podcasts.prefix(itemCap).map { podcast in
             let item = CPListItem(text: podcast.title, detailText: podcast.author)
             let podcastID = podcast.compoundRemoteId
-            let token = podcast.artworkToken
+            let token = podcast.coverID
             item.handler = { [weak self] _, completion in
                 Task { @MainActor in
-                    self?.playPodcast(compoundRemoteId: podcastID)
+                    await self?.playPodcast(compoundRemoteId: podcastID)
                     completion()
                 }
             }
@@ -548,6 +548,7 @@ final class CarPlayCatalog {
             refreshPlaylistMembershipIfPresented()
             return
         }
+        membershipSongId = currentSong()?.playableId
         let items = makePlaylistMembershipItems()
         let template = listTemplate(
             title: "Playlists",
@@ -568,6 +569,12 @@ final class CarPlayCatalog {
                 "pushList(Playlists) failed at depth \(depth): \(error?.localizedDescription ?? "unknown error")"
             )
         }
+        // Playlists that were never opened don't say yet whether the song is in them.
+        guard let songId = membershipSongId else { return }
+        Task { [weak self] in
+            await PlaylistMembershipIndex.shared.refresh(forAccount: ScopedID.accountKey(of: songId))
+            self?.refreshPlaylistMembershipIfPresented()
+        }
     }
 
     func refreshPlaylistMembershipIfPresented() {
@@ -581,10 +588,10 @@ final class CarPlayCatalog {
     }
 
     private func makePlaylistMembershipItems() -> [CPListItem] {
-        guard let songId = currentSongRemoteId() else {
+        guard let songId = membershipSongId else {
             return [emptyItem()]
         }
-        let playlists = editablePlaylists()
+        let playlists = editablePlaylists(for: songId)
         guard !playlists.isEmpty else {
             let item = CPListItem(text: "No playlists you can edit", detailText: nil)
             item.handler = { _, completion in completion() }
@@ -592,7 +599,7 @@ final class CarPlayCatalog {
         }
         let membership = PlaylistMembershipIndex.shared
         return Array(playlists.prefix(CPListTemplate.maximumItemCount)).map { playlist in
-            let isMember = membership.isMember(songId: songId, playlistId: playlist.remoteId)
+            let isMember = membership.isMember(songId: songId, playlistId: playlist.scopedId)
             let name = playlist.name
             let count = playlist.songCount
             let playlistID = playlist.compoundRemoteId
@@ -608,35 +615,40 @@ final class CarPlayCatalog {
         }
     }
 
-    private func editablePlaylists() -> [Playlist] {
-        guard let account = catalogAccount() else { return [] }
+    /// The ones on the song's own server.
+    private func editablePlaylists(for songId: String) -> [Playlist] {
+        let account = ScopedID.accountKey(of: songId)
         let rejected = LibraryActions.shared.playlistsRejectedByServer
-        let playlists = (try? catalogRepository().fetchPlaylists(account: account)) ?? []
-        return playlists.filter {
-            $0.isEditable && !$0.isSmart && !rejected.contains($0.remoteId)
+        return playlists().filter {
+            $0.accountKey == account && $0.isEditable && !$0.isSmart && !rejected.contains($0.scopedId)
         }
-    }
-
-    private func currentSongRemoteId() -> String? {
-        guard let item = VerodromeKit.shared.player?.currentItem, item.kind == .song else { return nil }
-        return item.playableId
     }
 
     private func togglePlaylistMembership(compoundRemoteId: String, songId: String) async {
         guard !playlistToggleInFlight.contains(compoundRemoteId) else { return }
-        guard let account = catalogAccount(),
-              let playlist = try? catalogRepository().fetchPlaylist(compoundRemoteId: compoundRemoteId),
-              let song = try? catalogRepository().resolveSong(remoteId: songId, account: account)
+        guard let playlist = try? catalogRepository().fetchPlaylist(compoundRemoteId: compoundRemoteId),
+              let song = VerodromeKit.shared.song(playableId: songId)
         else { return }
 
         playlistToggleInFlight.insert(compoundRemoteId)
         defer { playlistToggleInFlight.remove(compoundRemoteId) }
 
         let membership = PlaylistMembershipIndex.shared
-        let playlistRemoteId = playlist.remoteId
-        let isMember = membership.isMember(songId: songId, playlistId: playlistRemoteId)
+        // Tapped before its songs had come in: adding one that is there already would put it
+        // on the server a second time.
+        if playlist.songCount > 0, playlist.items.isEmpty {
+            _ = await CollectionSongs.songs(of: playlist)
+            guard !playlist.items.isEmpty else {
+                presentAlert("Couldn’t load this playlist")
+                return
+            }
+            membership.invalidate()
+            if playlist.items.contains(where: { $0.song?.playableId == songId }) { return }
+        }
+        let playlistId = playlist.scopedId
+        let isMember = membership.isMember(songId: songId, playlistId: playlistId)
         do {
-            try await membership.setMembership(songId: songId, playlistId: playlistRemoteId, isMember: !isMember) {
+            try await membership.setMembership(songId: songId, playlistId: playlistId, isMember: !isMember) {
                 refreshPlaylistMembershipIfPresented()
                 if isMember {
                     try await LibraryActions.shared.removeSong(song, from: playlist)
@@ -703,64 +715,86 @@ final class CarPlayCatalog {
         }
     }
 
-    func pushPlayingAlbumOrPlaylist() {
-        if case .playlist(let name) = VerodromeKit.shared.player?.queueOrigin,
-           let account = try? VerodromeKit.shared.activeAccount(),
-           let playlists = try? VerodromeKit.shared.repository()?.fetchPlaylists(account: account),
-           let playlist = playlists.first(where: { $0.name == name }) {
-            let songs = playlist.items.sorted { $0.order < $1.order }.compactMap(\.song)
-            pushList(title: playlist.name, items: songItems(songs, among: songs))
-            return
+    func pushPlayingAlbumOrPlaylist() async {
+        let song = currentSong()
+        if case .playlist(let name) = VerodromeKit.shared.player?.queueOrigin {
+            // The queue only knows the name, which playlists of two accounts can share.
+            let named = playlists().filter { $0.name == name }
+            let membership = PlaylistMembershipIndex.shared
+            let playlist = named.first { playlist in
+                song.map { membership.isMember(songId: $0.playableId, playlistId: playlist.scopedId) } ?? false
+            } ?? named.first
+            if let playlist {
+                let songs = await CollectionSongs.songs(of: playlist)
+                pushList(title: playlist.name, items: songItems(songs, among: songs))
+                return
+            }
         }
-        guard let song = currentSong(), let album = song.album else { return }
-        let songs = Self.visibleAlbumTracks(album.songs.sorted {
-            ($0.disc ?? 0, $0.track ?? 0) < ($1.disc ?? 0, $1.track ?? 0)
-        })
+        guard let album = song?.album else { return }
+        let songs = CollectionSongs.shown(await CollectionSongs.songs(of: album))
         pushList(title: album.title, items: songItems(songs, among: songs))
     }
 
     func currentSong() -> Song? {
-        guard let playableId = VerodromeKit.shared.player?.currentItem?.playableId,
-              VerodromeKit.shared.player?.currentItem?.kind == .song,
-              let account = try? VerodromeKit.shared.activeAccount(),
-              let repo = VerodromeKit.shared.repository() else { return nil }
-        return try? repo.resolveSong(remoteId: playableId, account: account)
+        guard let item = VerodromeKit.shared.player?.currentItem, item.kind == .song else { return nil }
+        return VerodromeKit.shared.song(playableId: item.playableId)
     }
 
     // MARK: - Playback
 
-    func playPlaylist(compoundRemoteId: String) {
-        guard let playlist = try? VerodromeKit.shared.repository()?.fetchPlaylist(compoundRemoteId: compoundRemoteId) else {
+    func playPlaylist(compoundRemoteId: String) async {
+        let request = nextPlayRequest()
+        guard let playlist = try? catalogRepository().fetchPlaylist(compoundRemoteId: compoundRemoteId) else {
             return
         }
-        let songs = playlist.items.sorted { $0.order < $1.order }.compactMap(\.song)
+        let items = await CollectionSongs.queueItems(of: playlist)
+        guard start(items, request: request, origin: .playlist(playlist.name)) else { return }
         RecentQueueStore.shared.record(playlist: playlist)
-        play(songs.map(QueueItem.from), shuffle: .off, origin: .playlist(playlist.name))
     }
 
-    func playAlbum(compoundRemoteId: String) {
-        guard let album = try? VerodromeKit.shared.repository()?.fetchAlbum(compoundRemoteId: compoundRemoteId) else {
+    func playAlbum(compoundRemoteId: String) async {
+        let request = nextPlayRequest()
+        guard let album = try? catalogRepository().fetchAlbum(compoundRemoteId: compoundRemoteId) else {
             return
         }
-        let songs = Self.visibleAlbumTracks(album.songs.sorted { ($0.track ?? 0) < ($1.track ?? 0) })
+        let items = await CollectionSongs.queueItems(of: album)
+        guard start(items, request: request, origin: .album(album.title)) else { return }
         RecentQueueStore.shared.record(album: album)
-        play(
-            songs.map { QueueItem.from($0, albumArtworkId: album.artworkToken) },
-            shuffle: .off,
-            origin: .album(album.title)
-        )
     }
 
-    func playArtist(compoundRemoteId: String) {
-        guard let artist = try? VerodromeKit.shared.repository()?.fetchArtist(compoundRemoteId: compoundRemoteId) else {
+    func playArtist(compoundRemoteId: String) async {
+        let request = nextPlayRequest()
+        guard let artist = try? catalogRepository().fetchArtist(compoundRemoteId: compoundRemoteId) else {
             return
+        }
+        // One that was never opened has none of its songs here yet. The rest of a known one
+        // isn't worth waiting for in a car.
+        if ArtistDiscography.songs(of: artist, albums: ArtistDiscography.albums(of: artist)).isEmpty {
+            await ArtistDiscography.fetchMissingTracks(for: artist)
         }
         let songs = ArtistDiscography.songs(of: artist, albums: ArtistDiscography.albums(of: artist))
-        play(
-            Self.visibleAlbumTracks(songs).map(QueueItem.from),
-            shuffle: .off,
-            origin: .artist(artist.name)
-        )
+        _ = start(CollectionSongs.shown(songs).map(QueueItem.from), request: request, origin: .artist(artist.name))
+    }
+
+    /// Counts the collections tapped, whose songs may take a moment to come in. Only the
+    /// latest one plays.
+    private var playRequest = 0
+
+    private func nextPlayRequest() -> Int {
+        playRequest += 1
+        return playRequest
+    }
+
+    /// False when something else was picked in the meantime, or there is nothing to play,
+    /// which it says on screen.
+    private func start(_ items: [QueueItem], request: Int, origin: QueueOrigin?) -> Bool {
+        guard request == playRequest else { return false }
+        guard !items.isEmpty else {
+            presentAlert("Nothing to play here right now")
+            return false
+        }
+        play(items, shuffle: .off, origin: origin)
+        return true
     }
 
     func playSong(compoundRemoteId: String, among songs: [Song]) {
@@ -775,9 +809,11 @@ final class CarPlayCatalog {
     /// playback then moves on to the first similar song instead of replaying it.
     /// CarPlay has no toast, so a radio that can't start says why in an alert.
     func startRadio(seed: QueueItem) async {
+        let request = nextPlayRequest()
         let outcome = await LibraryActions.shared.prepareRadioQueue(seed: seed)
         switch outcome {
         case .ready(let items):
+            guard request == playRequest else { return }
             play(items, startAt: 1, shuffle: .off, origin: .song(seed.title))
         case .noSimilarSongs:
             presentAlert("No similar songs found")
@@ -800,10 +836,9 @@ final class CarPlayCatalog {
         }
     }
 
-    /// Artists, albums, and songs matching `query`. Snapshot is taken on the
-    /// background actor so the CarPlay main actor never holds live SwiftData
-    /// models, and matching uses the same `localizedCaseInsensitiveContains`
-    /// rules as the phone Search screen.
+    /// Artists, playlists, albums, and songs matching `query`, whatever its capitals and
+    /// accents, as on the phone's Search screen. Snapshot is taken on the background actor
+    /// so the CarPlay main actor never holds live SwiftData models.
     func searchResultSections(query: String) async -> [CPListSection] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return [] }
@@ -849,37 +884,63 @@ final class CarPlayCatalog {
 
     private func fetchSearchSnapshot(query: String) async -> CarPlaySearchSnapshot {
         await AlbumExplicitTrackSync.backfillIfNeeded()
-        guard let accountID = catalogAccount()?.persistentModelID else {
-            return CarPlaySearchSnapshot(artists: [], albums: [], songs: [])
+        guard isSignedIn else {
+            return CarPlaySearchSnapshot()
         }
         let cap = itemCap
         let artistCap = min(12, cap)
+        let playlistCap = min(12, cap)
         let albumCap = min(20, cap)
+        let filter = LibraryScope.current
+        let hidesExplicit = SettingsStore.shared.hideExplicitSongs
         do {
             return try await PersistentStorage.shared.backgroundActor.perform { context in
-                let artists = try context.fetch(FetchDescriptor<Artist>(sortBy: [SortDescriptor(\Artist.name)]))
-                    .filter {
-                        $0.account?.persistentModelID == accountID
-                            && $0.name.localizedCaseInsensitiveContains(query)
-                    }
+                let artists = try filter.fetch(
+                    FetchDescriptor<Artist>(
+                        predicate: #Predicate { $0.name.localizedStandardContains(query) },
+                        sortBy: [SortDescriptor(\Artist.sortName)]
+                    ),
+                    in: context
+                )
                     .prefix(artistCap)
                     .map {
                         CarPlaySearchHit(
                             compoundRemoteId: $0.compoundRemoteId,
                             title: $0.name,
                             subtitle: "Artist",
-                            artworkToken: $0.artworkToken
+                            artworkToken: $0.coverID
                         )
                     }
 
-                let remainingAfterArtists = max(0, cap - artists.count)
-                let albums = try context.fetch(FetchDescriptor<Album>(sortBy: [SortDescriptor(\Album.title)]))
-                    .filter {
-                        $0.account?.persistentModelID == accountID
-                            && ($0.title.localizedCaseInsensitiveContains(query)
-                                || $0.displayArtist.localizedCaseInsensitiveContains(query))
+                let playlists = try filter.fetch(
+                    FetchDescriptor<Playlist>(
+                        predicate: #Predicate { $0.name.localizedStandardContains(query) },
+                        sortBy: [SortDescriptor(\Playlist.sortName)]
+                    ),
+                    in: context
+                )
+                    .prefix(min(playlistCap, max(0, cap - artists.count)))
+                    .map {
+                        CarPlaySearchHit(
+                            compoundRemoteId: $0.compoundRemoteId,
+                            title: $0.name,
+                            subtitle: "\($0.songCount) songs",
+                            artworkToken: $0.displayCoverID
+                        )
                     }
-                    .prefix(min(albumCap, remainingAfterArtists))
+
+                let remaining = max(0, cap - artists.count - playlists.count)
+                let albums = try filter.fetch(
+                    FetchDescriptor<Album>(
+                        predicate: #Predicate { album in
+                            album.title.localizedStandardContains(query)
+                                || album.artistName?.localizedStandardContains(query) == true
+                        },
+                        sortBy: [SortDescriptor(\Album.sortTitle)]
+                    ),
+                    in: context
+                )
+                    .prefix(min(albumCap, remaining))
                     .map { album in
                         CarPlaySearchHit(
                             compoundRemoteId: album.compoundRemoteId,
@@ -888,44 +949,41 @@ final class CarPlayCatalog {
                                 album.displayArtist,
                                 isExplicit: album.hasExplicitTrack
                             ),
-                            artworkToken: album.artworkToken
+                            artworkToken: album.coverID
                         )
                     }
 
-                let songCap = max(0, cap - artists.count - albums.count)
-                let songs = try context.fetch(FetchDescriptor<Song>(sortBy: [SortDescriptor(\Song.title)]))
-                    .filter {
-                        $0.account?.persistentModelID == accountID
-                            && ($0.title.localizedCaseInsensitiveContains(query)
-                                || $0.displayArtist.localizedCaseInsensitiveContains(query))
-                    }
+                let songCap = max(0, remaining - albums.count)
+                let songs = try filter.fetch(
+                    FetchDescriptor<Song>(
+                        predicate: #Predicate { song in
+                            song.title.localizedStandardContains(query)
+                                || song.artistName?.localizedStandardContains(query) == true
+                        },
+                        sortBy: [SortDescriptor(\Song.sortTitle)]
+                    ),
+                    in: context
+                )
+                    .filter { !hidesExplicit || !$0.isLyricsExplicit }
                     .prefix(songCap)
                     .map { song in
                         CarPlaySearchSongHit(
                             title: song.title,
                             subtitle: song.displayArtist,
-                            artworkToken: song.displayArtworkToken,
-                            queueItem: QueueItem(
-                                playableId: song.remoteId,
-                                kind: .song,
-                                title: song.title,
-                                artistName: song.artistName,
-                                albumName: song.albumTitle,
-                                duration: song.playDuration,
-                                artworkId: song.displayArtworkToken,
-                                isLyricsExplicit: song.isLyricsExplicit
-                            )
+                            artworkToken: song.displayCoverID,
+                            queueItem: QueueItem.from(song)
                         )
                     }
 
                 return CarPlaySearchSnapshot(
                     artists: Array(artists),
+                    playlists: Array(playlists),
                     albums: Array(albums),
                     songs: Array(songs)
                 )
             }
         } catch {
-            return CarPlaySearchSnapshot(artists: [], albums: [], songs: [])
+            return CarPlaySearchSnapshot()
         }
     }
 
@@ -936,17 +994,27 @@ final class CarPlayCatalog {
                 searchResultItem(
                     hit: hit,
                     kind: .artist,
-                    play: { catalog in catalog.playArtist(compoundRemoteId: hit.compoundRemoteId) }
+                    play: { catalog in await catalog.playArtist(compoundRemoteId: hit.compoundRemoteId) }
                 )
             }
             sections.append(CPListSection(items: items, header: "Artists", sectionIndexTitle: nil))
+        }
+        if !snapshot.playlists.isEmpty {
+            let items = snapshot.playlists.map { hit in
+                searchResultItem(
+                    hit: hit,
+                    kind: .playlist,
+                    play: { catalog in await catalog.playPlaylist(compoundRemoteId: hit.compoundRemoteId) }
+                )
+            }
+            sections.append(CPListSection(items: items, header: "Playlists", sectionIndexTitle: nil))
         }
         if !snapshot.albums.isEmpty {
             let items = snapshot.albums.map { hit in
                 searchResultItem(
                     hit: hit,
                     kind: .album,
-                    play: { catalog in catalog.playAlbum(compoundRemoteId: hit.compoundRemoteId) }
+                    play: { catalog in await catalog.playAlbum(compoundRemoteId: hit.compoundRemoteId) }
                 )
             }
             sections.append(CPListSection(items: items, header: "Albums", sectionIndexTitle: nil))
@@ -978,33 +1046,29 @@ final class CarPlayCatalog {
     private func searchResultItem(
         hit: CarPlaySearchHit,
         kind: ArtworkKind,
-        play: @escaping (CarPlayCatalog) -> Void
+        play: @escaping @MainActor (CarPlayCatalog) async -> Void
     ) -> CPListItem {
         let item = CPListItem(text: hit.title, detailText: hit.subtitle)
+        // CarPlay shows a spinner on the row until `completion`.
         item.handler = { [weak self] _, completion in
-            completion()
             Task { @MainActor in
-                guard let self else { return }
-                play(self)
+                if let self { await play(self) }
+                completion()
             }
         }
         applyListArtwork(item, token: hit.artworkToken, kind: kind)
         return item
     }
 
-    func playPodcast(compoundRemoteId: String) {
-        guard let account = try? VerodromeKit.shared.activeAccount(),
-              let podcast = try? VerodromeKit.shared.repository()?.fetchPodcast(compoundRemoteId: compoundRemoteId),
-              let episodes = try? VerodromeKit.shared.repository()?.fetchPodcastEpisodes(account: account, podcast: podcast)
-        else { return }
-        let ordered = episodes.sorted {
-            ($0.publishedAt ?? .distantPast) > ($1.publishedAt ?? .distantPast)
-        }
-        play(ordered.map(QueueItem.from))
+    func playPodcast(compoundRemoteId: String) async {
+        let request = nextPlayRequest()
+        guard let podcast = try? catalogRepository().fetchPodcast(compoundRemoteId: compoundRemoteId) else { return }
+        _ = start(await CollectionSongs.queueItems(of: podcast), request: request, origin: nil)
     }
 
     func play(_ items: [QueueItem], startAt index: Int = 0, shuffle: ShuffleMode? = nil, origin: QueueOrigin? = nil) {
         guard !items.isEmpty else { return }
+        playRequest += 1
         // Show Now Playing up front. `player.play` only returns once the first item is
         // buffered, so awaiting it leaves the tap looking like it did nothing on a cold
         // cache — and leaves Now Playing unreachable entirely if the load stalls.
@@ -1020,6 +1084,8 @@ final class CarPlayCatalog {
         )
         onDidStartPlayback?()
         Task {
+            // Home is on screen before a cold launch has got as far as the player.
+            await LibraryStartup.ensureStarted()
             await VerodromeKit.shared.player?.play(
                 items: items,
                 startAt: index,
@@ -1030,34 +1096,23 @@ final class CarPlayCatalog {
     }
 
     func shuffleAll() async {
-        if let provider = VerodromeKit.shared.activeLibrarySyncer as? (any RandomSongProviding) {
-            let session = ShuffleAllSession(
-                provider: provider,
-                resolver: LocalLibrarySongResolver(
-                    accountKey: AccountStore.shared.activeAccountKey()?.storageKey
-                ),
-                ingestor: VerodromeKit.shared.activeLibraryIngester
-            )
-            if let items = try? await session.next(count: nil), !items.isEmpty {
-                play(items, startAt: 0, shuffle: .off)
-                return
-            }
-        }
-        guard let account = try? VerodromeKit.shared.activeAccount(),
-              let songs = try? VerodromeKit.shared.repository()?.fetchSongs(account: account),
-              !songs.isEmpty else { return }
-        play(Array(songs.shuffled().prefix(itemCap)).map(QueueItem.from), shuffle: .off)
+        let request = nextPlayRequest()
+        let batch = await ShuffleAll.firstBatch()
+        _ = start(batch.items, request: request, origin: batch.origin)
     }
 
     // MARK: - Fetch helpers
 
     private func newestAlbums() -> [Album] {
-        (try? catalogRepository().fetchAlbums(newestIndexPositive: true)) ?? []
+        guard isSignedIn else { return [] }
+        return (try? catalogRepository().fetchNewestAlbums(in: LibraryScope.current)) ?? []
     }
 
-    private func allAlbums() -> [Album] {
-        guard let account = catalogAccount() else { return [] }
-        return (try? catalogRepository().fetchAlbums(account: account)) ?? []
+    private func someAlbums(_ count: Int) -> [Album] {
+        guard isSignedIn else { return [] }
+        var descriptor = FetchDescriptor<Album>(sortBy: [SortDescriptor(\.sortTitle)])
+        descriptor.fetchLimit = count
+        return (try? LibraryScope.current.fetch(descriptor, in: catalogRepository().context)) ?? []
     }
 
     private func recentsItems() -> [CPListItem] {
@@ -1070,9 +1125,9 @@ final class CarPlayCatalog {
                 Task { @MainActor in
                     switch kind {
                     case .album:
-                        self?.playAlbum(compoundRemoteId: id)
+                        await self?.playAlbum(compoundRemoteId: id)
                     case .playlist:
-                        self?.playPlaylist(compoundRemoteId: id)
+                        await self?.playPlaylist(compoundRemoteId: id)
                     }
                     completion()
                 }
@@ -1114,10 +1169,10 @@ final class CarPlayCatalog {
                 )
             )
             let albumID = album.compoundRemoteId
-            let token = album.artworkToken
+            let token = album.coverID
             item.handler = { [weak self] _, completion in
                 Task { @MainActor in
-                    self?.playAlbum(compoundRemoteId: albumID)
+                    await self?.playAlbum(compoundRemoteId: albumID)
                     completion()
                 }
             }
@@ -1139,7 +1194,7 @@ final class CarPlayCatalog {
                 )
             )
             let songID = song.compoundRemoteId
-            let token = song.displayArtworkToken
+            let token = song.displayCoverID
             item.handler = { [weak self] _, completion in
                 Task { @MainActor in
                     self?.playSong(compoundRemoteId: songID, among: all)
@@ -1224,12 +1279,6 @@ final class CarPlayCatalog {
         return item
     }
 
-    /// Confirmed-explicit tracks stay off album lists and album playback when Hide Explicit is on.
-    private static func visibleAlbumTracks(_ songs: [Song]) -> [Song] {
-        guard SettingsStore.shared.hideExplicitSongs else { return songs }
-        return songs.filter { !$0.isLyricsExplicit }
-    }
-
     /// CarPlay list rows can't host `ExplicitBadge`, so the letter leads the artist line.
     private static func artistDetail(_ artist: String?, isExplicit: Bool) -> String? {
         carPlayArtistDetail(artist, isExplicit: isExplicit)
@@ -1261,9 +1310,10 @@ private struct CarPlaySearchSongHit: Sendable {
 }
 
 private struct CarPlaySearchSnapshot: Sendable {
-    let artists: [CarPlaySearchHit]
-    let albums: [CarPlaySearchHit]
-    let songs: [CarPlaySearchSongHit]
+    var artists: [CarPlaySearchHit] = []
+    var playlists: [CarPlaySearchHit] = []
+    var albums: [CarPlaySearchHit] = []
+    var songs: [CarPlaySearchSongHit] = []
 }
 
 private struct ResolvedRecent {
@@ -1305,7 +1355,7 @@ private struct ResolvedRecent {
                 album.artistName ?? album.artist?.name,
                 isExplicit: album.hasExplicitTrack
             ),
-            artworkToken: album.artworkToken
+            artworkToken: album.coverID
         )
     }
 
@@ -1315,7 +1365,7 @@ private struct ResolvedRecent {
             compoundRemoteId: playlist.compoundRemoteId,
             title: playlist.name,
             subtitle: Self.artistLine(from: playlist),
-            artworkToken: playlist.displayArtworkToken
+            artworkToken: playlist.displayCoverID
         )
     }
 

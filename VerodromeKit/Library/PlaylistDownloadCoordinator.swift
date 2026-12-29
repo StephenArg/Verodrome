@@ -12,9 +12,9 @@ import SwiftData
 @MainActor
 public final class PlaylistDownloadCoordinator {
     private let downloader: DownloadManager
-    private let syncerProvider: @MainActor () -> (any LibrarySyncer)?
+    private let syncerProvider: @MainActor (_ accountKey: String?) -> (any LibrarySyncer)?
     private let repositoryProvider: @MainActor () -> LibraryRepository?
-    private let accountProvider: @MainActor () -> Account?
+    private let accountsProvider: @MainActor () -> [Account]
     private let removeDownload: @MainActor (Song) async -> Void
 
     private var reconcileTask: Task<Void, Never>?
@@ -22,12 +22,12 @@ public final class PlaylistDownloadCoordinator {
 
     public init(
         downloader: DownloadManager,
-        syncerProvider: @escaping @MainActor () -> (any LibrarySyncer)? = { nil },
+        syncerProvider: @escaping @MainActor (_ accountKey: String?) -> (any LibrarySyncer)? = { _ in nil },
         repositoryProvider: @escaping @MainActor () -> LibraryRepository? = {
             VerodromeKit.shared.repository()
         },
-        accountProvider: @escaping @MainActor () -> Account? = {
-            try? VerodromeKit.shared.activeAccount()
+        accountsProvider: @escaping @MainActor () -> [Account] = {
+            VerodromeKit.shared.visibleSessions.compactMap(VerodromeKit.shared.libraryAccount(of:))
         },
         removeDownload: @escaping @MainActor (Song) async -> Void = {
             await LibraryActions.shared.removeDownload(song: $0)
@@ -36,7 +36,7 @@ public final class PlaylistDownloadCoordinator {
         self.downloader = downloader
         self.syncerProvider = syncerProvider
         self.repositoryProvider = repositoryProvider
-        self.accountProvider = accountProvider
+        self.accountsProvider = accountsProvider
         self.removeDownload = removeDownload
 
         let center = NotificationCenter.default
@@ -78,25 +78,24 @@ public final class PlaylistDownloadCoordinator {
         isReconciling = true
         defer { isReconciling = false }
 
-        guard let repository = repositoryProvider(),
-              let account = accountProvider(),
-              let playlists = try? repository.fetchPlaylists(account: account)
-        else { return }
-
-        var wantedSongIds: Set<String> = []
-        for playlist in playlists where playlist.keepDownloaded {
-            for song in playlist.items.compactMap(\.song) {
-                wantedSongIds.insert(song.remoteId)
-                guard !song.isDownloadedLocally else { continue }
-                await enqueue(song: song, repository: repository)
+        guard let repository = repositoryProvider() else { return }
+        for account in accountsProvider() {
+            guard let playlists = try? repository.fetchPlaylists(account: account) else { continue }
+            var wantedSongIds: Set<String> = []
+            for playlist in playlists where playlist.keepDownloaded {
+                for song in playlist.items.compactMap(\.song) {
+                    wantedSongIds.insert(song.remoteId)
+                    guard !song.isDownloadedLocally else { continue }
+                    await enqueue(song: song, repository: repository)
+                }
             }
-        }
 
-        await dropOrphanedPlaylistDownloads(
-            keeping: wantedSongIds,
-            account: account,
-            repository: repository
-        )
+            await dropOrphanedPlaylistDownloads(
+                keeping: wantedSongIds,
+                account: account,
+                repository: repository
+            )
+        }
     }
 
     /// Pulls the current track list for every downloaded playlist, then reconciles.
@@ -106,12 +105,13 @@ public final class PlaylistDownloadCoordinator {
     /// was added. Without this pull the reconcile would compare against a stale local list
     /// and find nothing to do.
     public func refreshAndReconcile() async {
-        if let syncer = syncerProvider(),
-           let repository = repositoryProvider(),
-           let account = accountProvider(),
-           let playlists = try? repository.fetchPlaylists(account: account) {
-            for playlist in playlists where playlist.keepDownloaded {
-                try? await syncer.syncPlaylistDown(id: playlist.remoteId)
+        if let repository = repositoryProvider() {
+            for account in accountsProvider() {
+                guard let syncer = syncerProvider(account.compoundKey),
+                      let playlists = try? repository.fetchPlaylists(account: account) else { continue }
+                for playlist in playlists where playlist.keepDownloaded {
+                    try? await syncer.syncPlaylistDown(id: playlist.remoteId)
+                }
             }
             repository.context.processPendingChanges()
         }
@@ -125,15 +125,16 @@ public final class PlaylistDownloadCoordinator {
     /// the completion (`relFilePath`), so anything wanted without a file is exactly a
     /// download that was interrupted or is still waiting for Wi-Fi.
     public func resumePending() async {
-        guard let repository = repositoryProvider(), let account = accountProvider() else { return }
+        guard let repository = repositoryProvider() else { return }
         let none = CacheReason.none.rawValue
         let descriptor = FetchDescriptor<Song>(
             predicate: #Predicate<Song> { $0.relFilePath == nil && $0.cacheReasonRaw != none }
         )
         guard let songs = try? repository.context.fetch(descriptor) else { return }
-        let accountID = account.persistentModelID
-        for song in songs where song.account?.persistentModelID == accountID {
-            await downloader.enqueue(playableId: song.remoteId, kind: .song, reason: song.cacheReason)
+        let accounts = Set(accountsProvider().map(\.persistentModelID))
+        for song in songs {
+            guard let account = song.account?.persistentModelID, accounts.contains(account) else { continue }
+            await downloader.enqueue(playableId: song.playableId, kind: .song, reason: song.cacheReason)
         }
     }
 
@@ -149,7 +150,7 @@ public final class PlaylistDownloadCoordinator {
             song.cacheTouchedDate = .now
             try? repository.save()
         }
-        await downloader.enqueue(playableId: song.remoteId, kind: .song, reason: song.cacheReason)
+        await downloader.enqueue(playableId: song.playableId, kind: .song, reason: song.cacheReason)
     }
 
     /// Deletes files held only by `playlistCache` for songs no downloaded playlist claims

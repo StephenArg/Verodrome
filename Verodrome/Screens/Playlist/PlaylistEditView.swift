@@ -9,6 +9,8 @@ struct PlaylistEditView: View {
     @State private var name = ""
     @State private var isSaving = false
     @State private var errorMessage: String?
+    /// Whose server a new playlist goes on, while several accounts are on screen.
+    @State private var accountKey = LibraryScope.shared.accountKeys.first
 
     init(playlistID: String?) {
         self.playlistID = playlistID
@@ -23,6 +25,14 @@ struct PlaylistEditView: View {
         Form {
             Section("Details") {
                 TextField("Playlist Name", text: $name)
+                if playlistID == nil, LibraryScope.shared.isMerged {
+                    Picker("Account", selection: $accountKey) {
+                        let labels = AccountLabels.current
+                        ForEach(LibraryScope.shared.accountKeys, id: \.self) { key in
+                            Text(labels.name(ofAccount: key) ?? key).tag(Optional(key))
+                        }
+                    }
+                }
             }
             if let errorMessage {
                 Section {
@@ -52,7 +62,7 @@ struct PlaylistEditView: View {
             if let existing = playlists.first {
                 try await LibraryActions.shared.renamePlaylist(existing, name: trimmed)
             } else {
-                _ = try await LibraryActions.shared.createPlaylist(name: trimmed)
+                _ = try await LibraryActions.shared.createPlaylist(name: trimmed, accountKey: accountKey)
             }
             dismiss()
         } catch {

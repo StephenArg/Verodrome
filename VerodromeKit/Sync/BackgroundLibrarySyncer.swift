@@ -5,20 +5,20 @@ import Foundation
 public final class BackgroundLibrarySyncer {
     public static let taskIdentifier = BackgroundFetchSyncer.taskIdentifier
 
-    private let syncerProvider: () -> (any LibrarySyncer)?
+    private let sessionsProvider: () -> [AccountSession]
     private let autoDownloadProvider: () -> AutoDownloadSyncer?
-    private let autoCacheNewestProvider: () -> Bool
+    private let autoCacheNewestProvider: (AccountInfo.Key) -> Bool
     private let playlistDownloadsProvider: @MainActor () -> PlaylistDownloadCoordinator?
     private let newestLimit: Int
 
     public init(
-        syncerProvider: @escaping () -> (any LibrarySyncer)? = { nil },
+        sessionsProvider: @escaping () -> [AccountSession] = { [] },
         autoDownloadProvider: @escaping () -> AutoDownloadSyncer? = { nil },
-        autoCacheNewestProvider: @escaping () -> Bool = { false },
+        autoCacheNewestProvider: @escaping (AccountInfo.Key) -> Bool = { _ in false },
         playlistDownloadsProvider: @escaping @MainActor () -> PlaylistDownloadCoordinator? = { nil },
         newestLimit: Int = 40
     ) {
-        self.syncerProvider = syncerProvider
+        self.sessionsProvider = sessionsProvider
         self.autoDownloadProvider = autoDownloadProvider
         self.autoCacheNewestProvider = autoCacheNewestProvider
         self.playlistDownloadsProvider = playlistDownloadsProvider
@@ -26,13 +26,33 @@ public final class BackgroundLibrarySyncer {
     }
 
     public func syncNewest() async {
-        guard let syncer = syncerProvider() else { return }
+        var songIds: [String] = []
+        for session in sessionsProvider() {
+            guard !Task.isCancelled else { return }
+            guard let syncer = try? await VerodromeKit.shared.ensureLibrarySyncer(forAccount: session.accountKey)
+            else { continue }
+            songIds += await syncNewest(of: session, syncer: syncer)
+        }
+
+        // The playlist catalogs carry no track ids, so downloaded playlists need their own
+        // detail pull before anything added upstream can be queued.
+        await playlistDownloadsProvider()?.refreshAndReconcile()
+
+        guard !songIds.isEmpty else { return }
+        await autoDownloadProvider()?.download(playableIds: songIds, kind: .song)
+    }
+
+    /// Returns the songs to download on their own, as `Song.playableId`.
+    private func syncNewest(of session: AccountSession, syncer: any LibrarySyncer) async -> [String] {
+        // Accounts of one server have the same songs, of which one copy is enough.
+        let downloadsNewest = autoCacheNewestProvider(session.key)
+            && LibraryScope.current.includes("\(session.accountKey)::")
         // Auto-download needs every newest album's song ids; without it, only albums
         // with nothing stored are worth a track request.
-        let tracks: NewestAlbumTracks = autoCacheNewestProvider() ? .all : .missing
+        let tracks: NewestAlbumTracks = downloadsNewest ? .all : .missing
         let songIds = (try? await syncer.syncNewestAlbums(limit: newestLimit, tracks: tracks)) ?? []
 
-        if let account = try? VerodromeKit.shared.activeAccount(),
+        if let account = VerodromeKit.shared.libraryAccount(of: session),
            let storage = VerodromeKit.shared.storage {
             do {
                 let remotePlaylistIds = try await syncer.syncPlaylistCatalog()
@@ -46,12 +66,8 @@ public final class BackgroundLibrarySyncer {
             }
         }
 
-        // The catalog above carries no track ids, so downloaded playlists need their own
-        // detail pull before anything added upstream can be queued.
-        await playlistDownloadsProvider()?.refreshAndReconcile()
-
-        guard autoCacheNewestProvider(), !songIds.isEmpty else { return }
-        await autoDownloadProvider()?.download(playableIds: songIds, kind: .song)
+        guard downloadsNewest else { return [] }
+        return songIds.map { ScopedID.make($0, account: session.accountKey) }
     }
 
     public static func register() {

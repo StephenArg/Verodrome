@@ -12,9 +12,12 @@ enum AmpacheParsers {
         let root = try parser.parse(data: data)
 
         if let errorNode = root.firstChild(named: "error") ?? root.descendants(named: "error").first {
-            let code = Int(errorNode.attributes["code"] ?? "")
-            let message = errorNode.text.isEmpty ? (errorNode.attributes["message"] ?? "Unknown Ampache error") : errorNode.text
-            throw XmlParseError.serverError(code: code, message: message)
+            // API 5 and later: `<error errorCode="4701"><errorMessage>…`. Before that the code
+            // was called `code` and the message was the element's own text.
+            let code = errorNode.attributes["errorCode"] ?? errorNode.attributes["code"]
+            let message = [childText(errorNode, "errorMessage"), errorNode.text, errorNode.attributes["message"]]
+                .lazy.compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty }.first
+            throw XmlParseError.serverError(code: code.flatMap(Int.init), message: message ?? "Unknown Ampache error")
         }
     }
 
@@ -45,6 +48,11 @@ enum AmpacheParsers {
             version: version,
             serverName: childText(root, "server")
         )
+    }
+
+    /// Whether a `ping` answer says when the session ends, as it does for a live one only.
+    static func namesSessionEnd(data: Data) -> Bool {
+        (try? GenericXmlParser().parse(data: data)).flatMap { childText($0, "session_expire") } != nil
     }
 
     /// Size of the whole collection a paged response is a window onto. Ampache repeats
@@ -199,7 +207,8 @@ enum AmpacheParsers {
     static func parsePodcasts(data: Data) throws -> [IngestPodcast] {
         try checkForError(data: data)
         let root = try GenericXmlParser().parse(data: data)
-        return root.descendants(named: "podcast").map { node in
+        // Every episode names its podcast once more, without a description or cover.
+        return root.children(named: "podcast").map { node in
             IngestPodcast(
                 id: node.attributes["id"] ?? "",
                 title: childText(node, "title") ?? childText(node, "name") ?? node.attributes["name"] ?? "",
@@ -213,8 +222,11 @@ enum AmpacheParsers {
         try checkForError(data: data)
         let root = try GenericXmlParser().parse(data: data)
         let nodes = root.descendants(named: "podcast_episode") + root.descendants(named: "episode")
-        return nodes.map { node in
-            IngestPodcastEpisode(
+        return nodes.compactMap { node in
+            // The server also lists episodes it hasn't fetched, or no longer has. They have no
+            // file, and so no type. (Their state comes in the server's language.)
+            if let type = node.firstChild(named: "mime"), type.text.nilIfEmpty == nil { return nil }
+            return IngestPodcastEpisode(
                 id: node.attributes["id"] ?? "",
                 podcastId: podcastId,
                 title: childText(node, "title") ?? childText(node, "name") ?? "",

@@ -33,6 +33,15 @@ struct AccountMenuView: View {
                 showAddAccount = true
             }
 
+            if accounts.count > 1 {
+                Toggle(isOn: mergeBinding) {
+                    Label("Merge Libraries", systemImage: "square.stack.3d.up")
+                        .font(.body)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+            }
+
             Divider().padding(.vertical, 6)
 
             if activeKey != nil {
@@ -99,8 +108,6 @@ struct AccountMenuView: View {
         .confirmationDialog("Log out of Verodrome?", isPresented: $showLogoutConfirm) {
             Button("Log Out", role: .destructive) {
                 account.logout()
-                settings.isLibrarySynced = false
-                settings.save()
             }
         }
         .confirmationDialog(
@@ -119,7 +126,7 @@ struct AccountMenuView: View {
         }
         .sheet(isPresented: $showAddAccount) {
             NavigationStack {
-                LoginView()
+                LoginView(onSuccess: { showAddAccount = false })
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) {
                             Button("Cancel") { showAddAccount = false }
@@ -182,6 +189,13 @@ struct AccountMenuView: View {
         .buttonStyle(.plain)
     }
 
+    private var mergeBinding: Binding<Bool> {
+        Binding(
+            get: { settings.mergesAccounts },
+            set: { merges in Task { await VerodromeKit.shared.setMergesAccounts(merges) } }
+        )
+    }
+
     private var autoCacheBinding: Binding<Bool> {
         Binding(
             get: {
@@ -216,7 +230,14 @@ struct AccountMenuView: View {
     private func switchAccount(_ info: AccountInfo) async {
         isSwitching = true
         defer { isSwitching = false }
-        try? await VerodromeKit.shared.switchToAccount(info)
+        do {
+            try await VerodromeKit.shared.switchToAccount(info)
+        } catch {
+            ActionAlert.show(
+                title: "Couldn't Sign In",
+                message: "\(info.username)'s library on this iPhone is shown, but the server didn't accept the sign-in: \(error.localizedDescription)"
+            )
+        }
     }
 }
 

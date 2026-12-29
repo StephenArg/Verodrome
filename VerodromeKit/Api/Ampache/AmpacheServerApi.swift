@@ -22,6 +22,14 @@ public final class AmpacheServerApi: @unchecked Sendable {
     /// so there is nothing to sign per request.
     public private(set) var token: String?
     public private(set) var serverVersion: String?
+    /// See `BackendProxy.id`.
+    var owner: UUID?
+    /// When the server last answered with the current session. Every call extends it.
+    private var lastAnswer: Date?
+    private var renewal: Task<Void, Error>?
+    /// Ampache ends a session after an hour without a call, unless it was set up otherwise.
+    /// Older than this it is tried out before an address with it in is handed to the player.
+    private static let sessionTrust: TimeInterval = 10 * 60
 
     public var isAuthenticated: Bool { token != nil }
 
@@ -30,6 +38,11 @@ public final class AmpacheServerApi: @unchecked Sendable {
         self.username = ""
         self.password = ""
         self.session = session
+    }
+
+    /// Over a plain session configuration, so tests can stub the server.
+    convenience init(configuration: URLSessionConfiguration) {
+        self.init(session: Session(configuration: configuration))
     }
 
     public func configure(credentials: LoginCredentials) {
@@ -49,16 +62,27 @@ public final class AmpacheServerApi: @unchecked Sendable {
         let passwordHash = CryptoHelpers.sha256Hex(password)
         let auth = CryptoHelpers.sha256Hex(timestamp + passwordHash)
 
-        let data = try await rawRequest(
-            action: "handshake",
-            parameters: [
-                "auth": auth,
-                "timestamp": timestamp,
-                "version": Self.clientVersion,
-                "user": username
-            ],
-            authenticated: false
-        )
+        let data: Data
+        do {
+            data = try await rawRequest(
+                action: "handshake",
+                parameters: [
+                    "auth": auth,
+                    "timestamp": timestamp,
+                    "version": Self.clientVersion,
+                    "user": username
+                ],
+                authenticated: false
+            )
+        } catch where Self.isSessionRefusal(error) {
+            token = nil
+            let message = error.localizedDescription
+            // Said in the same way, but it is this device's clock that is off.
+            if message.localizedCaseInsensitiveContains("timestamp") { throw error }
+            let refusal = BackendApiError.http(status: 401, message: message)
+            CredentialFailure.reportIfNeeded(refusal, owner: owner)
+            throw refusal
+        }
 
         let handshake = try AmpacheParsers.parseHandshake(data: data)
         token = handshake.token
@@ -72,8 +96,45 @@ public final class AmpacheServerApi: @unchecked Sendable {
         )
     }
 
+    /// Leaves a live session behind. Ampache answers this one call without a session too, and
+    /// only the missing end date tells that the one it was sent has expired.
     public func ping() async throws {
-        _ = try await request(action: "ping")
+        let usedToken = token
+        let answer = try await request(action: "ping")
+        if !AmpacheParsers.namesSessionEnd(data: answer) {
+            try await renewSession(replacing: usedToken)
+        }
+    }
+
+    /// Makes sure the session is good for an address someone else will open. A request made
+    /// here renews an expired one by itself; the player and downloads can't.
+    func refreshSessionIfNeeded() async throws {
+        if let lastAnswer, Date().timeIntervalSince(lastAnswer) < Self.sessionTrust { return }
+        try await ping()
+    }
+
+    /// Signs in again after the session expired. Calls that find out together share one
+    /// handshake.
+    private func renewSession(replacing expired: String?) async throws {
+        if let renewal { return try await renewal.value }
+        guard token == expired else { return }
+        let task = Task { _ = try await handshake() }
+        renewal = task
+        defer { renewal = nil }
+        try await task.value
+    }
+
+    /// 4701 answers a call whose session has expired as well as a handshake with the wrong
+    /// name or password. (4703 is a feature the server has switched off.)
+    static func isSessionRefusal(_ error: Error) -> Bool {
+        switch error {
+        case XmlParseError.serverError(let code, let message):
+            return code == 4701 || (code == 401 && message.localizedCaseInsensitiveContains("session"))
+        case BackendApiError.http(let status, _):
+            return status == 401
+        default:
+            return false
+        }
     }
 
     // MARK: - Library reads
@@ -296,23 +357,54 @@ public final class AmpacheServerApi: @unchecked Sendable {
 
     // MARK: - Media URLs
 
-    public func streamURL(for songId: String, maxBitrate: Int?, format: StreamFormat?) -> URL? {
-        var params: [String: String] = ["id": songId, "type": "song"]
+    /// Ampache 8 turns down a song that is asked for again within a second, unless it is asked
+    /// for a part of it. The player opens every address twice, so there an original comes from
+    /// the download address: the same file, without that limit.
+    public func streamURL(
+        for id: String,
+        kind: PlayableRef.Kind = .song,
+        maxBitrate: Int?,
+        format: StreamFormat?
+    ) -> URL? {
+        let isOriginal = kind == .podcastEpisode
+            || maxBitrate == nil && [nil, .original, .raw].contains(format)
+        if isOriginal, let major = serverVersion.flatMap(Self.majorVersion), major >= 8 {
+            return downloadURL(for: id, kind: kind)
+        }
+        var params = ["id": id, "type": Self.typeName(kind)]
+        if kind == .podcastEpisode { return try? buildURL(action: "stream", parameters: params) }
         // Ampache wants bits per second here, not the kbps the rest of the app speaks.
         if let maxBitrate { params["bitrate"] = String(maxBitrate * 1000) }
         if let format { params["format"] = Self.formatName(format) }
         return try? buildURL(action: "stream", parameters: params)
     }
 
-    public func downloadURL(for songId: String, maxBitrate: Int? = nil, format: StreamFormat? = nil) -> URL? {
-        var params: [String: String] = ["id": songId, "type": "song"]
-        if let format, format != .original {
+    public func downloadURL(
+        for id: String,
+        kind: PlayableRef.Kind = .song,
+        maxBitrate: Int? = nil,
+        format: StreamFormat? = nil
+    ) -> URL? {
+        var params = ["id": id, "type": Self.typeName(kind)]
+        if kind != .podcastEpisode, let format, format != .original {
             params["format"] = Self.formatName(format)
             if let maxBitrate { params["bitrate"] = String(maxBitrate * 1000) }
         } else {
             params["format"] = StreamFormat.raw.rawValue
         }
         return try? buildURL(action: "download", parameters: params)
+    }
+
+    /// Songs and episodes are numbered separately. Episodes only come as they are, whatever
+    /// format is asked for.
+    private static func typeName(_ kind: PlayableRef.Kind) -> String {
+        kind == .podcastEpisode ? "podcast_episode" : "song"
+    }
+
+    /// Versions come as "8.5.0" or as "850000".
+    static func majorVersion(_ version: String) -> Int? {
+        guard let number = version.split(separator: ".").first.flatMap({ Int($0) }) else { return nil }
+        return number >= 100_000 ? number / 100_000 : number
     }
 
     /// Ampache names formats by file extension, and AAC is only set up as M4A.
@@ -330,7 +422,13 @@ public final class AmpacheServerApi: @unchecked Sendable {
     // MARK: - Transport
 
     public func request(action: String, parameters: [String: String] = [:]) async throws -> Data {
-        try await rawRequest(action: action, parameters: parameters, authenticated: true)
+        let usedToken = token
+        do {
+            return try await rawRequest(action: action, parameters: parameters, authenticated: true)
+        } catch where usedToken != nil && Self.isSessionRefusal(error) {
+            try await renewSession(replacing: usedToken)
+            return try await rawRequest(action: action, parameters: parameters, authenticated: true)
+        }
     }
 
     private func rawRequest(action: String, parameters: [String: String], authenticated: Bool) async throws -> Data {
@@ -349,36 +447,28 @@ public final class AmpacheServerApi: @unchecked Sendable {
             .response
 
         if let error = response.error {
-            let apiError = BackendApiError.from(
+            // API 6 answers some errors with an HTTP status of their own. The reason is in
+            // the body all the same.
+            if let data = response.data, !data.isEmpty {
+                do {
+                    try AmpacheParsers.checkForError(data: data)
+                } catch let reason as XmlParseError {
+                    if case .serverError = reason { throw reason }
+                }
+            }
+            throw BackendApiError.from(
                 status: response.response?.statusCode,
                 message: error.localizedDescription
             )
-            noteCredentialFailureIfNeeded(apiError)
-            throw apiError
         }
 
         guard let data = response.data, !data.isEmpty else {
             throw BackendApiError.server("Empty response for action \(action)")
         }
 
-        do {
-            try AmpacheParsers.checkForError(data: data)
-        } catch {
-            noteCredentialFailureIfNeeded(error)
-            throw error
-        }
+        try AmpacheParsers.checkForError(data: data)
+        lastAnswer = Date()
         return data
-    }
-
-    /// `4703` is a failed handshake (wrong user/pass). HTTP 401 is not used as a
-    /// signal here: Ampache reports permissions as XML `401` ACCESS_DENIED, and an
-    /// expired *session* is `4701`.
-    private func noteCredentialFailureIfNeeded(_ error: Error) {
-        guard let xml = error as? XmlParseError,
-              case .serverError(let code, _) = xml,
-              code == 4703 else { return }
-        token = nil
-        CredentialFailure.reportIfNeeded(error)
     }
 
     private func pageParameters(limit: Int, offset: Int) -> [String: String] {
@@ -396,6 +486,7 @@ public final class AmpacheServerApi: @unchecked Sendable {
         items.append(URLQueryItem(name: "version", value: Self.clientVersion))
         items.append(URLQueryItem(name: "auth", value: token))
         components?.queryItems = items
+        components?.escapeReservedInQuery()
         guard let url = components?.url else { throw BackendApiError.invalidURL }
         return url
     }

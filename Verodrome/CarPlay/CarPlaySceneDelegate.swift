@@ -32,6 +32,8 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     private weak var interfaceController: CPInterfaceController?
     private let catalog = CarPlayCatalog()
     private var cancellables = Set<AnyCancellable>()
+    /// Starts the library and the player's side of the screens. Cancelled with the connection.
+    private var connectTask: Task<Void, Never>?
     private var tabBar: CPTabBarTemplate?
     private var homeTab: CPListTemplate?
     private var recentsTab: CPListTemplate?
@@ -152,9 +154,13 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
             return
         }
 
-        Task { @MainActor in
+        connectTask = Task { @MainActor in
             await VerodromeKit.shared.initialize()
+            // Signing in can take until long after the car is gone, and what follows would
+            // then start the music on the phone.
+            guard !Task.isCancelled else { return }
             _ = try? await VerodromeKit.shared.ensureActiveLibrarySyncer()
+            guard !Task.isCancelled else { return }
             observePlayer()
             refreshNowPlayingButtons()
             VerodromeKit.shared.player?.syncPublishedState()
@@ -185,6 +191,8 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         CarPlayLog.notice("scene disconnected")
         CarPlayConnection.isActive = false
         CarPlayVoiceSearch.receiver = nil
+        connectTask?.cancel()
+        connectTask = nil
         VerodromeKit.shared.player?.endIntervalHold()
         CarPlayArtworkWarmer.shared.stop()
         CPNowPlayingTemplate.shared.remove(self)
@@ -341,9 +349,16 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
             }
             .store(in: &cancellables)
 
-        RecentQueueStore.shared.$entries
-            .dropFirst()
-            .receive(on: DispatchQueue.main)
+        // What Home and Recents show: queues played, another account, other libraries on
+        // screen, a library that has just been synced.
+        let changes = [
+            RecentQueueStore.shared.$entries.dropFirst().map { _ in () }.eraseToAnyPublisher(),
+            LibraryScope.shared.$filter.dropFirst().map { _ in () }.eraseToAnyPublisher(),
+            NotificationCenter.default.publisher(for: .accountChanged).map { _ in () }.eraseToAnyPublisher(),
+            NotificationCenter.default.publisher(for: .librarySynced).map { _ in () }.eraseToAnyPublisher()
+        ]
+        Publishers.MergeMany(changes)
+            .debounce(for: .milliseconds(100), scheduler: DispatchQueue.main)
             .sink { [weak self] _ in
                 self?.pendingHomeRefresh = true
                 Task { await self?.refreshHomeIfPending() }
@@ -579,14 +594,17 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
             return
         }
 
-        guard stack.count < Self.templateDepthLimit else {
-            interfaceController.popToRootTemplate(animated: false) { [weak self] success, error in
-                Self.logIfFailed("popToRootTemplate", success: success, error: error)
-                Task { @MainActor in self?.pushNowPlaying() }
-            }
+        // Queue, Playlists and the album open on top of Now Playing, so it can't be the last
+        // screen that fits. The deepest list makes way; Back then goes to the one before it.
+        let room = Self.templateDepthLimit - 2
+        guard stack.count > room else {
+            pushNowPlaying()
             return
         }
-        pushNowPlaying()
+        interfaceController.pop(to: stack[room - 1], animated: false) { [weak self] success, error in
+            Self.logIfFailed("pop before Now Playing", success: success, error: error)
+            Task { @MainActor in self?.pushNowPlaying() }
+        }
     }
 
     private func pushNowPlaying() {
@@ -668,6 +686,6 @@ extension CarPlaySceneDelegate: CPNowPlayingTemplateObserver {
     }
 
     func nowPlayingTemplateAlbumArtistButtonTapped(_ nowPlayingTemplate: CPNowPlayingTemplate) {
-        catalog.pushPlayingAlbumOrPlaylist()
+        Task { await catalog.pushPlayingAlbumOrPlaylist() }
     }
 }

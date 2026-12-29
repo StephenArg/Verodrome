@@ -16,6 +16,7 @@ public actor SwiftDataLibraryIngester: LibraryIngesting, ModelActor {
     private let accountInfo: AccountInfo
     private let apiType: ApiType
     private let onProgress: (@Sendable (String) -> Void)?
+    private let removedSongs: RemovedSongs
 
     /// When true (set by `beginSync`), finishSync prunes albums, artists and playlists
     /// not seen during this sync.
@@ -23,6 +24,9 @@ public actor SwiftDataLibraryIngester: LibraryIngesting, ModelActor {
     private var seenAlbumIds = Set<String>()
     private var seenArtistIds = Set<String>()
     private var seenPlaylistIds = Set<String>()
+    /// Nil until the server has listed them, which not every server can.
+    private var seenRadioIds: Set<String>?
+    private var seenPodcastIds: Set<String>?
 
     /// Repository and account resolved lazily on the actor: the init runs on the caller's
     /// executor, so no context work is allowed there.
@@ -34,7 +38,24 @@ public actor SwiftDataLibraryIngester: LibraryIngesting, ModelActor {
         apiType: ApiType,
         onProgress: (@Sendable (String) -> Void)? = nil
     ) {
+        self.init(
+            modelContainer: modelContainer,
+            accountInfo: accountInfo,
+            apiType: apiType,
+            removedSongs: .shared,
+            onProgress: onProgress
+        )
+    }
+
+    init(
+        modelContainer: ModelContainer,
+        accountInfo: AccountInfo,
+        apiType: ApiType,
+        removedSongs: RemovedSongs,
+        onProgress: (@Sendable (String) -> Void)? = nil
+    ) {
         self.modelContainer = modelContainer
+        self.removedSongs = removedSongs
         let context = ModelContext(modelContainer)
         context.autosaveEnabled = false
         self.modelExecutor = DefaultSerialModelExecutor(modelContext: context)
@@ -58,6 +79,8 @@ public actor SwiftDataLibraryIngester: LibraryIngesting, ModelActor {
         seenAlbumIds.removeAll()
         seenArtistIds.removeAll()
         seenPlaylistIds.removeAll()
+        seenRadioIds = nil
+        seenPodcastIds = nil
         try repository.beginBatch()
     }
 
@@ -94,6 +117,12 @@ public actor SwiftDataLibraryIngester: LibraryIngesting, ModelActor {
             )
             if prunedAlbums + prunedArtists + prunedPlaylists > 0 {
                 onProgress?("Pruned \(prunedAlbums) albums, \(prunedArtists) artists, \(prunedPlaylists) playlists")
+            }
+            if let seenRadioIds {
+                _ = try LibraryPruner.pruneRadios(account: account, keepingRemoteIds: seenRadioIds, context: context)
+            }
+            if let seenPodcastIds {
+                _ = try LibraryPruner.prunePodcasts(account: account, keepingRemoteIds: seenPodcastIds, context: context)
             }
         }
         try backfillArtistCounts(repository: repository, account: account)
@@ -200,6 +229,7 @@ public actor SwiftDataLibraryIngester: LibraryIngesting, ModelActor {
         let (repository, account) = try makeSession()
         try repository.beginBatch()
         defer { try? repository.endBatch() }
+        removedSongs.restore(songs.lazy.map { Song.makeCompoundRemoteId(account: account, remoteId: $0.id) })
         var processed = 0
         for item in songs {
             var album: Album?
@@ -340,6 +370,7 @@ public actor SwiftDataLibraryIngester: LibraryIngesting, ModelActor {
         let (repository, account) = try makeSession()
         try repository.beginBatch()
         defer { try? repository.endBatch() }
+        seenPodcastIds = (seenPodcastIds ?? []).union(podcasts.map(\.id))
         for item in podcasts {
             let podcast = try repository.getOrCreatePodcast(remoteId: item.id, title: item.title, account: account)
             if let artId = item.artId { podcast.artworkToken = artId }
@@ -352,25 +383,42 @@ public actor SwiftDataLibraryIngester: LibraryIngesting, ModelActor {
         let (repository, account) = try makeSession()
         try repository.beginBatch()
         defer { try? repository.endBatch() }
+        var touched: [String: Podcast] = [:]
+        defer {
+            for podcast in touched.values { podcast.episodeCount = podcast.episodes.newestFirst().count }
+        }
         for item in episodes {
-            let podcast = try repository.getOrCreatePodcast(remoteId: item.podcastId, title: "Podcast", account: account)
+            let podcast = try podcast(item.podcastId, in: repository, account: account)
             let episode = try repository.getOrCreatePodcastEpisode(
                 remoteId: item.id,
                 title: item.title,
                 account: account,
                 podcast: podcast
             )
+            episode.remoteStatus = .available
             if let duration = item.duration { episode.playDuration = duration }
+            if let published = item.publishDate { episode.publishedAt = published }
+            touched[podcast.compoundRemoteId] = podcast
             if let artId = item.artId, podcast.artworkToken == nil || podcast.artworkToken?.isEmpty == true {
                 podcast.artworkToken = artId
             }
         }
     }
 
+    /// The podcast as it is, or a stand-in until the catalog names it.
+    private func podcast(_ remoteId: String, in repository: LibraryRepository, account: Account) throws -> Podcast {
+        let id = Podcast.makeCompoundRemoteId(account: account, remoteId: remoteId)
+        if let stored = try repository.batch?.podcasts[id] ?? repository.fetchPodcast(compoundRemoteId: id) {
+            return stored
+        }
+        return try repository.getOrCreatePodcast(remoteId: remoteId, title: "Podcast", account: account)
+    }
+
     public func ingest(radios: [IngestRadio]) async throws {
         let (repository, account) = try makeSession()
         try repository.beginBatch()
         defer { try? repository.endBatch() }
+        seenRadioIds = (seenRadioIds ?? []).union(radios.map(\.id))
         for item in radios {
             let radio = try repository.getOrCreateRadio(
                 remoteId: item.id,
@@ -388,10 +436,13 @@ public actor SwiftDataLibraryIngester: LibraryIngesting, ModelActor {
     // `beginBatch`: its lookup tables load every artist, album and song in the library,
     // which these never read.
 
+    /// Another account's ranks and favorites are its own server's to change.
+    private static func only(_ account: Account) -> LibraryFilter { LibraryFilter(catalog: [account.compoundKey]) }
+
     public func applyNewestAlbumRanks(_ orderedRemoteIds: [String]) async throws {
         let (repository, account) = try makeSession()
         // Only touch previously ranked + newly ranked rows (not the entire library).
-        let previouslyRanked = try repository.fetchAlbums(newestIndexPositive: true)
+        let previouslyRanked = try repository.fetchNewestAlbums(in: Self.only(account))
         for album in previouslyRanked {
             album.newestIndex = 0
         }
@@ -405,7 +456,7 @@ public actor SwiftDataLibraryIngester: LibraryIngesting, ModelActor {
 
     public func applyRecentAlbumRanks(_ orderedRemoteIds: [String]) async throws {
         let (repository, account) = try makeSession()
-        let previouslyRanked = try repository.fetchAlbums(recentIndexPositive: true)
+        let previouslyRanked = try repository.fetchRecentAlbums(in: Self.only(account))
         for album in previouslyRanked {
             album.recentIndex = 0
         }
@@ -420,7 +471,7 @@ public actor SwiftDataLibraryIngester: LibraryIngesting, ModelActor {
     public func applyFavoriteAlbums(_ remoteIds: [String]) async throws {
         let (repository, account) = try makeSession()
         let favored = Set(remoteIds)
-        let currentlyFavorite = try repository.fetchAlbums(favoritesOnly: true)
+        let currentlyFavorite = try repository.fetchFavoriteAlbums(in: Self.only(account))
         for album in currentlyFavorite where !favored.contains(album.remoteId) {
             album.isFavorite = false
         }
@@ -499,6 +550,44 @@ public actor SwiftDataLibraryIngester: LibraryIngesting, ModelActor {
         onProgress?("Artist roles: \(index.entries.count)" + (pruned > 0 ? ", pruned \(pruned) uncredited artists" : ""))
     }
 
+    public func removeSongs(ofAlbum albumId: String, except remoteIds: Set<String>) async throws {
+        let (repository, account) = try makeSession()
+        guard let album = try repository.resolveAlbum(remoteId: albumId, account: account) else { return }
+        remove(album.songs.filter { !remoteIds.contains($0.remoteId) })
+        // Navidrome goes on counting the songs it has lost, which would read as an album that
+        // isn't fully stored yet.
+        if album.trackCount != remoteIds.count {
+            album.trackCount = remoteIds.count
+            try repository.saveIfNotBatching()
+        }
+    }
+
+    public func removeSongs(except remoteIds: Set<String>) async throws {
+        // Nothing at all looks the same as a library this account has lost its access to.
+        guard !remoteIds.isEmpty else { return }
+        let (repository, account) = try makeSession()
+        remove(try repository.fetchSongs(account: account).filter { !remoteIds.contains($0.remoteId) })
+    }
+
+    public func removeEpisodes(ofPodcast podcastId: String, except remoteIds: Set<String>) async throws {
+        let (repository, account) = try makeSession()
+        let id = Podcast.makeCompoundRemoteId(account: account, remoteId: podcastId)
+        guard let podcast = try repository.fetchPodcast(compoundRemoteId: id) else { return }
+        // Only marked, since the podcast's screen may be holding them.
+        for episode in podcast.episodes where !remoteIds.contains(episode.remoteId) {
+            episode.remoteStatus = .missing
+        }
+        podcast.episodeCount = podcast.episodes.newestFirst().count
+        try repository.saveIfNotBatching()
+    }
+
+    private func remove(_ songs: [Song]) {
+        let gone = songs.filter { !$0.isKeptOnDevice }.map(\.compoundRemoteId)
+        guard !gone.isEmpty else { return }
+        removedSongs.add(gone)
+        onProgress?("Removed \(gone.count) songs the server no longer has")
+    }
+
     /// Credit-only artists have no albums of their own, so the catalog never counted
     /// them. Their credited tracks are the honest number to show.
     private static func fillMissingCounts(_ artist: Artist, from entry: ArtistRoleIndex.Entry) {
@@ -539,7 +628,7 @@ public actor SwiftDataLibraryIngester: LibraryIngesting, ModelActor {
         let artists = try repository.fetchArtists(account: account)
         guard !artists.isEmpty else { return }
 
-        let albums = try repository.context.fetch(FetchDescriptor<Album>())
+        let albums = try repository.fetchAlbums(account: account)
         var albumCounts: [String: Int] = [:]
         var songCounts: [String: Int] = [:]
         for album in albums {
@@ -567,7 +656,7 @@ public actor SwiftDataLibraryIngester: LibraryIngesting, ModelActor {
         let genres = try repository.fetchGenres(account: account)
         guard !genres.isEmpty else { return }
 
-        let albums = try repository.context.fetch(FetchDescriptor<Album>())
+        let albums = try repository.fetchAlbums(account: account)
         var albumCounts: [String: Int] = [:]
         var songCounts: [String: Int] = [:]
         for album in albums {
@@ -600,7 +689,7 @@ public actor SwiftDataLibraryIngester: LibraryIngesting, ModelActor {
                 }
             )
             descriptor.fetchLimit = 24
-            let albums = try context.fetch(descriptor)
+            let albums = try Self.only(account).fetch(descriptor, in: context)
             if let token = albums.compactMap(\.artworkToken).first(where: { !$0.isEmpty }) {
                 genre.artworkToken = token
             }

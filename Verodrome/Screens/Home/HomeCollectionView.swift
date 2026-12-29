@@ -49,7 +49,7 @@ struct HomeCollectionView: UIViewControllerRepresentable, Equatable {
     let stats: HomeStatsBarState
     var syncStatus: HomeSyncStatus?
     var onSelectTile: (HomeSection, HomeTileItem) -> Void
-    var onPlayAlbum: (_ compoundId: String, _ remoteId: String) -> Void
+    var onPlayAlbum: (_ compoundId: String) -> Void
     var onSeeAll: (HomeSection) -> Void
     var onShuffle: () -> Void
     var onRefresh: @MainActor () async -> Void
@@ -88,7 +88,7 @@ final class HomeCollectionViewController: UIViewController, UICollectionViewDele
     static let tileWidth: CGFloat = 160
 
     var onSelectTile: ((HomeSection, HomeTileItem) -> Void)?
-    var onPlayAlbum: ((_ compoundId: String, _ remoteId: String) -> Void)?
+    var onPlayAlbum: ((_ compoundId: String) -> Void)?
     var onSeeAll: ((HomeSection) -> Void)?
     var onShuffle: (() -> Void)?
     var onRefresh: (@MainActor () async -> Void)?
@@ -689,14 +689,13 @@ final class HomeCollectionViewController: UIViewController, UICollectionViewDele
         point: CGPoint
     ) -> UIContextMenuConfiguration? {
         guard case .tile(let entry) = dataSource.itemIdentifier(for: indexPath),
-              let compoundId = entry.tile.albumCompoundId,
-              let remoteId = entry.tile.albumRemoteId
+              let compoundId = entry.tile.albumCompoundId
         else { return nil }
 
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
             UIMenu(children: [
                 UIAction(title: "Play", image: UIImage(systemName: "play.fill")) { _ in
-                    self?.onPlayAlbum?(compoundId, remoteId)
+                    self?.onPlayAlbum?(compoundId)
                 }
             ])
         }

@@ -60,6 +60,7 @@ public final class AccountStore: ObservableObject {
         serverTypeDisplayName = nil
         loginPrefill = nil
         migrateLegacyIfNeeded()
+        registerAccountIds()
         if let key = activeAccountKey(), let stored = loadCredentials(for: key) {
             credentials = stored
             isLoggedIn = true
@@ -80,19 +81,14 @@ public final class AccountStore: ObservableObject {
         return trimmed.localizedCapitalized
     }
 
-    public func detectApiType(for urlString: String) async -> ApiType? {
-        guard URL(string: urlString.trimmingCharacters(in: .whitespacesAndNewlines)) != nil else {
-            detectedApiType = nil
-            return nil
-        }
-        let host = URL(string: urlString)?.host?.lowercased() ?? ""
-        if host.contains("navidrome") {
-            detectedApiType = .subsonic
-        } else if host.contains("ampache") {
-            detectedApiType = .ampache
-        } else {
-            detectedApiType = .subsonic
-        }
+    /// What the address itself says about the server. Nil when it says nothing: signing in
+    /// finds out.
+    @discardableResult
+    public func detectApiType(for urlString: String) -> ApiType? {
+        let address = urlString.lowercased()
+        detectedApiType = address.contains("navidrome") ? .subsonic
+            : address.contains("ampache") ? .ampache
+            : nil
         return detectedApiType
     }
 
@@ -110,11 +106,10 @@ public final class AccountStore: ObservableObject {
             serverURLString: trimmedURL,
             username: trimmedUser,
             password: secret,
-            preferredApiType: detectedApiType?.backendApiType
+            preferredApiType: detectApiType(for: trimmedURL)?.backendApiType
         ) else {
             throw AccountError.invalidCredentials
         }
-        _ = await detectApiType(for: trimmedURL)
         try await VerodromeKit.shared.login(credentials: login)
         loginPrefill = nil
         refreshPublishedState()
@@ -180,8 +175,15 @@ public final class AccountStore: ObservableObject {
         accounts.append(StoredAccount(info: info, credentials: credentials))
         guard let data = try? encoder.encode(accounts) else { return }
         defaults.set(data, forKey: Keys.accounts)
+        registerAccountIds()
         self.credentials = credentials
         isLoggedIn = true
+    }
+
+    private func registerAccountIds() {
+        let accounts = allAccounts().map(\.info.key.storageKey)
+        guard !accounts.isEmpty else { return }
+        ScopedID.register(accounts: accounts, untagged: activeAccountKey()?.storageKey, defaults: defaults)
     }
 
     public func loadCredentials(for key: AccountInfo.Key) -> AccountCredentials? {

@@ -222,7 +222,7 @@ final class ArtistTopSongsTests: XCTestCase {
             cache: ArtistPopularSongsCache(store: ArtistPopularSongsStore(fileURL: FileManager.default.temporaryDirectory.appendingPathComponent("popular-warmup-\(UUID().uuidString).json"))),
             settings: { .default },
             isConnected: { true },
-            provider: { () async -> (any TopSongProviding)? in nil },
+            provider: { _ in nil },
             repository: { repo },
             account: { account },
             recentEntries: { [] }
@@ -251,7 +251,7 @@ final class ArtistTopSongsTests: XCTestCase {
             cache: cache,
             settings: { settings },
             isConnected: { true },
-            provider: { provider },
+            provider: { _ in provider },
             repository: { nil },
             account: { nil },
             recentEntries: { [] }

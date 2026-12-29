@@ -382,9 +382,7 @@ public final class QueueCachePolicyManager {
     /// download is allowed and `enforceCacheLimit` cleans up after it lands.
     public static func libraryEstimatedByteSize(for item: QueueItem) -> Int64? {
         guard item.kind == .song,
-              let repository = try? VerodromeKit.shared.repository(),
-              let account = try? VerodromeKit.shared.activeAccount(),
-              let song = try? repository.resolveSong(remoteId: item.playableId, account: account)
+              let song = VerodromeKit.shared.song(playableId: item.playableId)
         else { return nil }
         if let size = song.size, size > 0 { return size }
         if let bitrate = song.bitrate, bitrate > 0, item.duration > 0 {

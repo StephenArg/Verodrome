@@ -40,12 +40,7 @@ struct SyncView: View {
         .task {
             guard !didStart else { return }
             didStart = true
-            do {
-                try await librarySync.syncLibrary()
-                settings.isLibrarySynced = true
-            } catch {
-                librarySync.cancelSync()
-            }
+            try? await librarySync.syncLibrary()
         }
     }
 }

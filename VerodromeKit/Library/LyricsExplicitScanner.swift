@@ -27,7 +27,7 @@ public struct LyricsExplicitScanProgress: Sendable, Equatable {
 @MainActor
 public enum LyricsExplicitScanner {
     public static func scanAlbum(songs: [Song], progress: ((LyricsExplicitScanProgress) -> Void)? = nil) async -> LyricsExplicitScanProgress {
-        await scan(remoteIds: songs.map(\.remoteId), progress: progress)
+        await scan(playableIds: songs.map(\.playableId), progress: progress)
     }
 
     public static func recheckExplicit(progress: ((LyricsExplicitScanProgress) -> Void)? = nil) async -> LyricsExplicitScanProgress {
@@ -39,28 +39,28 @@ public enum LyricsExplicitScanner {
                     FetchDescriptor<Song>(
                         predicate: #Predicate<Song> { $0.lyricsExplicitStatusRaw == explicitRaw }
                     )
-                ).map(\.remoteId)
+                ).map(\.playableId)
             }) ?? []
         } else {
             ids = []
         }
-        return await scan(remoteIds: ids, force: true, progress: progress)
+        return await scan(playableIds: ids, force: true, progress: progress)
     }
 
     /// - Parameter force: Ignore the stale/fresh check and re-evaluate every song that has lyrics.
     public static func scan(
-        remoteIds: [String],
+        playableIds: [String],
         force: Bool = false,
         progress: ((LyricsExplicitScanProgress) -> Void)? = nil
     ) async -> LyricsExplicitScanProgress {
-        var result = LyricsExplicitScanProgress(total: remoteIds.count)
+        var result = LyricsExplicitScanProgress(total: playableIds.count)
         progress?(result)
-        guard !remoteIds.isEmpty else { return result }
+        guard !playableIds.isEmpty else { return result }
         guard SettingsStore.shared.loadUserSettings().explicitDetectionEnabled else { return result }
 
-        for remoteId in remoteIds {
+        for playableId in playableIds {
             if Task.isCancelled { break }
-            let outcome = await scanOne(remoteId: remoteId, force: force)
+            let outcome = await scanOne(playableId: playableId, force: force)
             result.completed += 1
             switch outcome {
             case .explicit:
@@ -84,8 +84,8 @@ public enum LyricsExplicitScanner {
         case unchanged
     }
 
-    private static func scanOne(remoteId: String, force: Bool) async -> Outcome {
-        guard let lookup = await songLookup(remoteId: remoteId) else { return .skippedNoLyrics }
+    private static func scanOne(playableId: String, force: Bool) async -> Outcome {
+        guard let lookup = await songLookup(playableId: playableId) else { return .skippedNoLyrics }
         let previous = lookup.status
 
         if !force,
@@ -102,8 +102,7 @@ public enum LyricsExplicitScanner {
         guard let lyrics = await resolveLyrics(for: lookup) else { return .skippedNoLyrics }
 
         if force, let repository = VerodromeKit.shared.repository(),
-           let account = try? VerodromeKit.shared.activeAccount(),
-           let song = try? repository.resolveSong(remoteId: remoteId, account: account) {
+           let song = VerodromeKit.shared.song(playableId: playableId) {
             let settings = SettingsStore.shared.loadUserSettings()
             guard settings.explicitDetectionEnabled else { return .unchanged }
             let status = LyricsExplicitEvaluator.evaluate(lyrics: lyrics, settings: settings)
@@ -114,10 +113,10 @@ public enum LyricsExplicitScanner {
                 AlbumExplicitTrackSync.refresh(for: song)
                 song.updatedAt = .now
                 try? repository.save()
-                NotificationCenter.default.post(name: .songMetadataRefreshed, object: remoteId)
+                NotificationCenter.default.post(name: .songMetadataRefreshed, object: playableId)
             }
             LyricsExplicitEvaluator.syncLiveQueue(
-                playableId: remoteId,
+                playableId: playableId,
                 isExplicit: song.isLyricsExplicit,
                 didChange: changed,
                 status: status,
@@ -128,7 +127,7 @@ public enum LyricsExplicitScanner {
             return .unchanged
         }
 
-        guard let applied = LyricsExplicitEvaluator.applyToLibrary(playableId: remoteId, lyrics: lyrics) else {
+        guard let applied = LyricsExplicitEvaluator.applyToLibrary(playableId: playableId, lyrics: lyrics) else {
             return .skippedNoLyrics
         }
         if applied.status == .explicit { return .explicit }
@@ -137,7 +136,7 @@ public enum LyricsExplicitScanner {
     }
 
     private struct SongLookup {
-        var remoteId: String
+        var playableId: String
         var title: String
         var artistName: String?
         var albumTitle: String?
@@ -147,19 +146,16 @@ public enum LyricsExplicitScanner {
         var localFileURL: URL?
     }
 
-    private static func songLookup(remoteId: String) -> SongLookup? {
-        guard let repository = VerodromeKit.shared.repository(),
-              let account = try? VerodromeKit.shared.activeAccount(),
-              let song = try? repository.resolveSong(remoteId: remoteId, account: account)
-        else { return nil }
+    private static func songLookup(playableId: String) -> SongLookup? {
+        guard let song = VerodromeKit.shared.song(playableId: playableId) else { return nil }
         let fileURL: URL?
         if let cache = VerodromeKit.shared.playableCache {
-            fileURL = cache.fileURL(forPlayableId: remoteId, kind: .song)
+            fileURL = cache.fileURL(forPlayableId: playableId, kind: .song)
         } else {
             fileURL = nil
         }
         return SongLookup(
-            remoteId: remoteId,
+            playableId: playableId,
             title: song.title,
             artistName: song.artistName,
             albumTitle: song.albumTitle,
@@ -172,7 +168,6 @@ public enum LyricsExplicitScanner {
 
     private static func resolveLyrics(for lookup: SongLookup) async -> String? {
         let lyricsCache = VerodromeKit.shared.lyricsCache
-        let syncer = VerodromeKit.shared.activeLibrarySyncer as? (any LyricsProviding)
         let settings = SettingsStore.shared.loadUserSettings()
         let lrcLibQuery: LrcLibClient.Query?
         if settings.lrcLibLyricsEnabled {
@@ -193,11 +188,9 @@ public enum LyricsExplicitScanner {
         }
         let fileURL = lookup.localFileURL
         return await LyricsLookup.resolve(
-            playableId: lookup.remoteId,
+            playableId: lookup.playableId,
             cache: lyricsCache,
-            fetchFromServer: syncer.map { provider in
-                { try await provider.fetchLyrics(playableId: lookup.remoteId) }
-            },
+            fetchFromServer: VerodromeKit.shared.lyricsRequest(forPlayableId: lookup.playableId),
             fetchFromLrcLib: lrcLibQuery.map { query in
                 { await LrcLibClient.shared.fetchLyrics(query: query) }
             },

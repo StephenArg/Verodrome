@@ -30,7 +30,7 @@ public final class ArtistPopularSongsPrefetcher {
     private let cache: ArtistPopularSongsCache
     private let settings: () -> UserSettings
     private let isConnected: () -> Bool
-    private let provider: () async -> (any TopSongProviding)?
+    private let provider: (_ accountKey: String?) async -> (any TopSongProviding)?
     private let repository: () -> LibraryRepository?
     private let account: () -> Account?
     private let recentEntries: () -> [RecentQueueEntry]
@@ -46,8 +46,8 @@ public final class ArtistPopularSongsPrefetcher {
             cache: cache,
             settings: { SettingsStore.shared.loadUserSettings() },
             isConnected: { NetworkMonitor.shared.isConnected },
-            provider: {
-                (try? await VerodromeKit.shared.ensureActiveLibrarySyncer()) as? any TopSongProviding
+            provider: { key in
+                (try? await VerodromeKit.shared.ensureLibrarySyncer(forAccount: key)) as? any TopSongProviding
             },
             repository: { VerodromeKit.shared.repository() },
             account: { try? VerodromeKit.shared.activeAccount() },
@@ -59,7 +59,7 @@ public final class ArtistPopularSongsPrefetcher {
         cache: ArtistPopularSongsCache,
         settings: @escaping () -> UserSettings,
         isConnected: @escaping () -> Bool,
-        provider: @escaping () async -> (any TopSongProviding)?,
+        provider: @escaping (_ accountKey: String?) async -> (any TopSongProviding)?,
         repository: @escaping () -> LibraryRepository?,
         account: @escaping () -> Account?,
         recentEntries: @escaping () -> [RecentQueueEntry]
@@ -116,7 +116,7 @@ public final class ArtistPopularSongsPrefetcher {
         guard ArtistTopSongs.shouldFetch(artistSongCount: target.songCount) else { return false }
         if await cache.load(forArtistCompoundId: target.compoundId) != nil { return false }
         guard isConnected(), !settings().isOfflineMode else { return false }
-        guard let provider = await provider() else { return false }
+        guard let provider = await provider(ScopedID.accountKey(ofCompoundId: target.compoundId)) else { return false }
         do {
             let visible = try await ArtistTopSongs.fetchVisible(
                 artistId: target.remoteId,
@@ -179,20 +179,20 @@ public final class ArtistPopularSongsPrefetcher {
             )
         }
 
-        if let recent = try? repository.fetchAlbums(recentIndexPositive: true) {
+        if let recent = try? repository.fetchRecentAlbums(in: LibraryScope.current) {
             for album in recent {
                 consider(album.artist)
                 if targets.count >= Self.warmupLimit { return targets }
             }
         }
-        if let favorites = try? repository.fetchFavoriteAlbums(limit: Self.favoriteScanLimit) {
+        if let favorites = try? repository.fetchFavoriteAlbums(limit: Self.favoriteScanLimit, in: LibraryScope.current) {
             for album in favorites {
                 consider(album.artist)
                 if targets.count >= Self.warmupLimit { return targets }
             }
         }
         if targets.count < Self.warmupLimit,
-           let songs = try? repository.fetchFavoriteSongs(limit: Self.favoriteScanLimit) {
+           let songs = try? repository.fetchFavoriteSongs(limit: Self.favoriteScanLimit, in: LibraryScope.current) {
             for song in songs {
                 consider(song.artist)
                 if targets.count >= Self.warmupLimit { return targets }
@@ -212,7 +212,7 @@ public final class ArtistPopularSongsPrefetcher {
         var seen = Set<String>()
         var targets: [ArtistPopularPrefetchTarget] = []
         for item in items where item.kind == .song {
-            guard let song = try? repository.resolveSong(remoteId: item.playableId, account: account),
+            guard let song = try? repository.song(playableId: item.playableId, accountKey: account.compoundKey),
                   let artist = song.artist,
                   seen.insert(artist.compoundRemoteId).inserted
             else { continue }

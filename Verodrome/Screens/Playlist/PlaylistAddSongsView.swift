@@ -67,8 +67,8 @@ struct PlaylistAddSongsView: View {
         let search = debouncedSearch
         guard !search.isEmpty else { return songRows }
         return songRows.filter {
-            $0.title.localizedCaseInsensitiveContains(search)
-                || $0.subtitle.localizedCaseInsensitiveContains(search)
+            $0.title.localizedStandardContains(search)
+                || $0.subtitle.localizedStandardContains(search)
         }
     }
 
@@ -88,8 +88,9 @@ struct PlaylistAddSongsView: View {
 
     private static func fetchSongs(hideExplicit: Bool) async -> [AddSongRow] {
         do {
+            let filter = LibraryScope.current
             return try await PersistentStorage.shared.backgroundActor.perform { context in
-                try context.fetch(FetchDescriptor<Song>(sortBy: [SortDescriptor(\Song.title)]))
+                try filter.fetch(FetchDescriptor<Song>(sortBy: [SortDescriptor(\Song.sortTitle)]), in: context)
                     .filter { !hideExplicit || !$0.isLyricsExplicit }
                     .map(AddSongRow.init)
             }
@@ -125,7 +126,7 @@ struct AddSongRow: Identifiable, Hashable, Sendable {
         id = song.compoundRemoteId
         title = song.title
         subtitle = song.artistName ?? "Unknown"
-        artworkToken = song.displayArtworkToken
+        artworkToken = song.displayCoverID
         isExplicit = song.isLyricsExplicit
     }
 }

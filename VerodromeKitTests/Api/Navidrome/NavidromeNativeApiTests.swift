@@ -6,7 +6,7 @@ final class NavidromeNativeApiTests: XCTestCase {
         let data = try fixture("navidrome_songs.json")
         let songs = try NavidromeNativeApi.songs(from: data)
 
-        XCTAssertEqual(songs.count, 3)
+        XCTAssertEqual(songs.count, 2)
 
         let first = songs[0]
         XCTAssertEqual(first.id, "mf-1")
@@ -37,15 +37,22 @@ final class NavidromeNativeApiTests: XCTestCase {
 
     /// Only id and title are guaranteed; a row missing everything else still has to map.
     func testSparseRowDecodes() throws {
-        let data = try fixture("navidrome_songs.json")
-        let songs = try NavidromeNativeApi.songs(from: data)
+        let songs = try NavidromeNativeApi.songs(from: Data(#"[{"id": "mf-3", "title": "Untitled"}]"#.utf8))
 
-        let sparse = songs[2]
+        let sparse = songs[0]
         XCTAssertEqual(sparse.id, "mf-3")
         XCTAssertEqual(sparse.title, "Untitled")
         XCTAssertNil(sparse.albumId)
         XCTAssertNil(sparse.artistId)
         XCTAssertNil(sparse.bitrate)
+    }
+
+    /// Navidrome goes on listing songs whose file is gone, and counting them.
+    func testMissingSongsAreLeftOutButCounted() throws {
+        let page = try NavidromeNativeApi.page(from: fixture("navidrome_songs.json"), total: 3)
+        XCTAssertEqual(page.songs.map(\.id), ["mf-1", "mf-2"])
+        XCTAssertEqual(page.rowIds, ["mf-1", "mf-2", "mf-3"])
+        XCTAssertEqual(page.total, 3)
     }
 
     /// Cover art is left unset so the ingester keeps what the catalog sync stored rather

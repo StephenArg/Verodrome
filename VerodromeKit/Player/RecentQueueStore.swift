@@ -37,7 +37,8 @@ public struct RecentQueueEntry: Codable, Sendable, Equatable, Identifiable {
 @MainActor
 public final class RecentQueueStore: ObservableObject {
     public static let shared = RecentQueueStore(
-        accountKey: { AccountStore.shared.activeAccountKey()?.storageKey }
+        accountKey: { AccountStore.shared.activeAccountKey()?.storageKey },
+        shownAccounts: { LibraryScope.shared.accountKeys }
     )
     public static let limit = 20
     private static let keyPrefix = "recents.albumPlaylistQueues."
@@ -46,18 +47,23 @@ public final class RecentQueueStore: ObservableObject {
 
     private let defaults: UserDefaults
     private let accountKey: () -> String?
+    /// The accounts whose queues are listed together. Each keeps a list of its own.
+    private let shownAccounts: () -> [String]
 
     public init(
         defaults: UserDefaults = .standard,
-        accountKey: @escaping () -> String? = { nil }
+        accountKey: @escaping () -> String? = { nil },
+        shownAccounts: @escaping () -> [String] = { [] }
     ) {
         self.defaults = defaults
         self.accountKey = accountKey
-        entries = Self.load(from: defaults, key: Self.storageKey(accountKey()))
+        self.shownAccounts = shownAccounts
+        entries = loadShown()
     }
 
+    /// Reads the lists again, for when other accounts are shown than before.
     public func reload() {
-        let loaded = Self.load(from: defaults, key: Self.storageKey(accountKey()))
+        let loaded = loadShown()
         if loaded != entries {
             entries = loaded
         }
@@ -70,7 +76,7 @@ public final class RecentQueueStore: ObservableObject {
                 compoundRemoteId: album.compoundRemoteId,
                 title: album.title,
                 subtitle: album.artistName ?? album.artist?.name,
-                artworkToken: album.artworkToken
+                artworkToken: album.coverID
             )
         )
     }
@@ -82,7 +88,7 @@ public final class RecentQueueStore: ObservableObject {
                 compoundRemoteId: playlist.compoundRemoteId,
                 title: playlist.name,
                 subtitle: playlist.songCount == 1 ? "1 song" : "\(playlist.songCount) songs",
-                artworkToken: playlist.displayArtworkToken
+                artworkToken: playlist.displayCoverID
             )
         )
     }
@@ -91,7 +97,9 @@ public final class RecentQueueStore: ObservableObject {
         let id = entry.compoundRemoteId.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !id.isEmpty else { return }
 
-        var next = entries
+        // Its own account's list, whichever ones are on screen.
+        let account = ScopedID.accountKey(ofCompoundId: entry.compoundRemoteId) ?? accountKey()
+        var next = load(account)
         next.removeAll { $0.id == entry.id }
         var updated = entry
         updated.playedAt = Date()
@@ -99,24 +107,33 @@ public final class RecentQueueStore: ObservableObject {
         if next.count > Self.limit {
             next = Array(next.prefix(Self.limit))
         }
-        entries = next
-        persist()
+        if let data = try? JSONEncoder().encode(next) {
+            defaults.set(data, forKey: Self.storageKey(account))
+        }
+        reload()
     }
 
-    private func persist() {
-        guard let data = try? JSONEncoder().encode(entries) else { return }
-        defaults.set(data, forKey: Self.storageKey(accountKey()))
+    private func loadShown() -> [RecentQueueEntry] {
+        let accounts = shownAccounts()
+        guard accounts.count > 1 else { return load(accountKey()) }
+        return Array(accounts.flatMap(load).sorted { $0.playedAt > $1.playedAt }.prefix(Self.limit))
     }
 
     private static func storageKey(_ accountKey: String?) -> String {
         "\(keyPrefix)\(accountKey ?? "none")"
     }
 
-    private static func load(from defaults: UserDefaults, key: String) -> [RecentQueueEntry] {
-        guard let data = defaults.data(forKey: key),
+    private func load(_ account: String?) -> [RecentQueueEntry] {
+        guard let data = defaults.data(forKey: Self.storageKey(account)),
               let saved = try? JSONDecoder().decode([RecentQueueEntry].self, from: data) else {
             return []
         }
-        return Array(saved.prefix(limit))
+        return saved.prefix(Self.limit).map { entry in
+            // Covers kept before there were several accounts are the server's own ids.
+            guard let cover = entry.artworkToken, !ScopedID.isSelfContained(cover: cover) else { return entry }
+            var entry = entry
+            entry.artworkToken = ScopedID.adopt(cover, account: account)
+            return entry
+        }
     }
 }

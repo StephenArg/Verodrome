@@ -24,7 +24,7 @@ struct SaveSongButton: View {
 
     private var isSaved: Bool {
         guard let song else { return false }
-        return song.isFavorite || membership.isInAnyPlaylist(songId: song.remoteId)
+        return song.isFavorite || membership.isInAnyPlaylist(songId: song.playableId)
     }
 
     var body: some View {
@@ -43,7 +43,7 @@ struct SaveSongButton: View {
                 .animation(.snappy, value: isSaved)
                 .modifier(FavoritePop(
                     isFavorite: song?.isFavorite == true,
-                    itemID: song?.remoteId ?? "",
+                    itemID: song?.playableId ?? "",
                     color: onColor
                 ))
                 .frame(width: size.width, height: size.height)

@@ -41,22 +41,26 @@ public final class AACSupport: ObservableObject {
         save()
     }
 
-    /// `quality`, or the MP3 that stands in for it on the signed-in server.
-    public func usable(_ quality: AudioTranscodeQuality) -> AudioTranscodeQuality {
-        quality.isAAC && has(.refuses, for: currentServer) ? quality.withoutAAC : quality
+    /// The server a song comes from.
+    func server(ofPlayableId id: String) -> String {
+        ScopedID.accountKey(of: id).map { String($0.prefix { $0 != "_" }) } ?? currentServer
+    }
+
+    /// `quality`, or the MP3 that stands in for it on a server, the signed-in one by default.
+    public func usable(_ quality: AudioTranscodeQuality, on server: String? = nil) -> AudioTranscodeQuality {
+        quality.isAAC && has(.refuses, for: server ?? currentServer) ? quality.withoutAAC : quality
     }
 
     /// The same for a song that has to start right now.
-    func usableAtOnce(_ quality: AudioTranscodeQuality) -> AudioTranscodeQuality {
-        quality.isAAC && has(.late, for: currentServer) ? quality.withoutAAC : usable(quality)
+    func usableAtOnce(_ quality: AudioTranscodeQuality, on server: String) -> AudioTranscodeQuality {
+        quality.isAAC && has(.late, for: server) ? quality.withoutAAC : usable(quality, on: server)
     }
 
-    /// Someone just picked `quality`. If it is AAC, give the server another chance.
+    /// Someone just picked `quality`, for every account. If it is AAC, give the servers
+    /// another chance.
     public func askAgain(for quality: AudioTranscodeQuality) {
-        guard quality.isAAC else { return }
-        let entries = Finding.allCases.map { Self.entry($0, currentServer) }
-        guard entries.contains(where: { findings[$0] != nil }) else { return }
-        findings = findings.filter { !entries.contains($0.key) }
+        guard quality.isAAC, !findings.isEmpty else { return }
+        findings = [:]
         save()
     }
 
@@ -66,10 +70,20 @@ public final class AACSupport: ObservableObject {
 }
 
 extension SettingsStore {
-    /// The streaming quality for the connection in use, as far as the server can make it.
-    public var currentStreamingQuality: AudioTranscodeQuality {
-        AACSupport.shared.usable(
-            NetworkMonitor.shared.usesCellularQuality ? streamingQualityCellular : streamingQualityWifi
+    /// The streaming quality for the connection in use, as far as the server of a song can
+    /// make it.
+    public func streamingQuality(forPlayableId id: String?) -> AudioTranscodeQuality {
+        if let id, onlyComesAsOriginal(id) { return .original }
+        return AACSupport.shared.usable(
+            NetworkMonitor.shared.usesCellularQuality ? streamingQualityCellular : streamingQualityWifi,
+            on: id.map(AACSupport.shared.server(ofPlayableId:))
         )
+    }
+
+    /// Ampache converts songs but not podcast episodes. Taking what it sends for a conversion
+    /// would make it look as if it couldn't make AAC at all.
+    func onlyComesAsOriginal(_ id: String) -> Bool {
+        ScopedID.episodeId(of: id) != nil
+            && VerodromeKit.shared.apiType(ofAccount: ScopedID.accountKey(of: id)) == .ampache
     }
 }

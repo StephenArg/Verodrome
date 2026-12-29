@@ -33,6 +33,11 @@ public struct AccountSettings: Codable, Equatable, Sendable {
     /// The picture on the Accounts button, as `AccountAvatar.storageId`. Nil until the
     /// account is first shown; `SettingsStore.avatar(for:)` picks one then.
     public var avatarId: String?
+    /// The catalog of this account has been fetched. Nil until it has been signed in to by a
+    /// version that keeps this per account.
+    public var isLibrarySynced: Bool?
+    /// The song crawl this library has completed. See `AppSettings.currentTracksBackfillVersion`.
+    public var tracksBackfillVersion: Int?
 
     public init(
         credentials: AccountCredentials = AccountCredentials(),
@@ -44,7 +49,9 @@ public struct AccountSettings: Codable, Equatable, Sendable {
         serverTypeName: String? = nil,
         serverVersion: String? = nil,
         canonicalIdsVerifiedAtVersion: String? = nil,
-        avatarId: String? = nil
+        avatarId: String? = nil,
+        isLibrarySynced: Bool? = nil,
+        tracksBackfillVersion: Int? = nil
     ) {
         self.credentials = credentials
         self.themeColorHex = themeColorHex
@@ -56,6 +63,8 @@ public struct AccountSettings: Codable, Equatable, Sendable {
         self.serverVersion = serverVersion
         self.canonicalIdsVerifiedAtVersion = canonicalIdsVerifiedAtVersion
         self.avatarId = avatarId
+        self.isLibrarySynced = isLibrarySynced
+        self.tracksBackfillVersion = tracksBackfillVersion
     }
 
     public static let `default` = AccountSettings()
@@ -71,6 +80,8 @@ public struct AccountSettings: Codable, Equatable, Sendable {
         case serverVersion
         case canonicalIdsVerifiedAtVersion
         case avatarId
+        case isLibrarySynced
+        case tracksBackfillVersion
     }
 
     public init(from decoder: Decoder) throws {
@@ -85,6 +96,8 @@ public struct AccountSettings: Codable, Equatable, Sendable {
         serverVersion = try c.decodeIfPresent(String.self, forKey: .serverVersion)
         canonicalIdsVerifiedAtVersion = try c.decodeIfPresent(String.self, forKey: .canonicalIdsVerifiedAtVersion)
         avatarId = try c.decodeIfPresent(String.self, forKey: .avatarId)
+        isLibrarySynced = try c.decodeIfPresent(Bool.self, forKey: .isLibrarySynced)
+        tracksBackfillVersion = try c.decodeIfPresent(Int.self, forKey: .tracksBackfillVersion)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -99,5 +112,7 @@ public struct AccountSettings: Codable, Equatable, Sendable {
         try c.encodeIfPresent(serverVersion, forKey: .serverVersion)
         try c.encodeIfPresent(canonicalIdsVerifiedAtVersion, forKey: .canonicalIdsVerifiedAtVersion)
         try c.encodeIfPresent(avatarId, forKey: .avatarId)
+        try c.encodeIfPresent(isLibrarySynced, forKey: .isLibrarySynced)
+        try c.encodeIfPresent(tracksBackfillVersion, forKey: .tracksBackfillVersion)
     }
 }

@@ -97,7 +97,7 @@ final class PlayMediaIntentHandler: NSObject, INPlayMediaIntentHandling {
                 completion(INPlayMediaIntentResponse(code: .success, userActivity: nil))
                 return
             }
-            let played = IntentLibraryPlayback.playFirstMatch(named: query)
+            let played = await IntentLibraryPlayback.playFirstMatch(named: query)
             CarPlayLog.notice("play media intent -> phone playback \(query) played=\(played)")
             completion(INPlayMediaIntentResponse(code: played ? .success : .failure, userActivity: nil))
         }

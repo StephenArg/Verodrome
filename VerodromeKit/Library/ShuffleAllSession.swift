@@ -28,25 +28,30 @@ public actor ShuffleAllSession {
     private let resolver: (any ShuffleAllSongResolving)?
     private let ingestor: (any LibraryIngesting)?
     private let hideExplicit: Bool
+    private let accountKey: String?
 
     private var cursor: RandomSongCursor?
     private var seen: Set<String> = []
     private var finished = false
 
-    /// - Parameter excluding: Track ids to treat as already handed out — the queue a
-    ///   walk is being picked back up for, so its top-ups don't repeat what's in it.
+    /// - Parameters:
+    ///   - excluding: `QueueItem.playableId`s to treat as already handed out — the queue a
+    ///     walk is being picked back up for, so its top-ups don't repeat what's in it.
+    ///   - accountKey: whose server `provider` asks.
     public init(
         provider: any RandomSongProviding,
         resolver: (any ShuffleAllSongResolving)? = nil,
         ingestor: (any LibraryIngesting)? = nil,
         hideExplicit: Bool = false,
-        excluding: Set<String> = []
+        excluding: Set<String> = [],
+        accountKey: String? = nil
     ) {
         self.provider = provider
         self.resolver = resolver
         self.ingestor = ingestor
         self.hideExplicit = hideExplicit
         self.seen = excluding
+        self.accountKey = accountKey
     }
 
     /// True once the backend has nothing left that this session hasn't already queued.
@@ -68,7 +73,7 @@ public actor ShuffleAllSession {
             finished = batch.isExhausted
 
             for song in batch.songs where !song.id.isEmpty {
-                if seen.insert(song.id).inserted {
+                if seen.insert(ScopedID.make(song.id, account: accountKey)).inserted {
                     fresh.append(song)
                 }
             }
@@ -94,7 +99,7 @@ public actor ShuffleAllSession {
         if let resolver {
             items = await resolver.queueItems(for: fresh)
         } else {
-            items = fresh.map(QueueItem.from)
+            items = fresh.map { QueueItem.from($0, account: accountKey) }
         }
         if hideExplicit {
             items.removeAll { $0.isLyricsExplicit }
@@ -147,20 +152,21 @@ public struct LocalLibrarySongResolver: ShuffleAllSongResolving {
 
         // A track the backfill hasn't reached yet still plays — the response carries
         // enough to stream it, just without the library's artwork token.
-        return songs.map { known[$0.id] ?? QueueItem.from($0) }
+        return songs.map { known[$0.id] ?? QueueItem.from($0, account: accountKey) }
     }
 }
 
 extension QueueItem {
-    public static func from(_ song: IngestSong) -> QueueItem {
+    /// - Parameter account: whose server answered with this song.
+    public static func from(_ song: IngestSong, account: String?) -> QueueItem {
         QueueItem(
-            playableId: song.id,
+            playableId: ScopedID.make(song.id, account: account),
             kind: .song,
             title: song.title,
             artistName: song.artistName,
             albumName: song.albumName,
             duration: song.duration ?? 0,
-            artworkId: song.artId
+            artworkId: ScopedID.makeCover(song.artId, account: account)
         )
     }
 }

@@ -97,4 +97,37 @@ final class AudioSessionHandlerTests: XCTestCase {
         )
         XCTAssertEqual(resumes, 0)
     }
+
+    // MARK: - Taking the audio over
+
+    private final class FakeSession: PlaybackAudioSession {
+        var isActive: [Bool] = []
+        func setCategory(
+            _ category: AVAudioSession.Category,
+            mode: AVAudioSession.Mode,
+            options: AVAudioSession.CategoryOptions
+        ) throws {}
+        func setActive(_ active: Bool, options: AVAudioSession.SetActiveOptions) throws { isActive.append(active) }
+    }
+
+    /// Activating the session silences other apps, which opening this one must not do.
+    func testTheAudioIsTakenOverForPlaybackOnly() {
+        let session = FakeSession()
+        let handler = AudioSessionHandler(session: session)
+        handler.prepare()
+        XCTAssertEqual(session.isActive, [])
+        handler.claimForPlayback()
+        handler.claimForPlayback()
+        XCTAssertEqual(session.isActive, [true])
+        handler.deactivateObservers()
+    }
+
+    func testTheAudioIsTakenBackAfterAnInterruption() {
+        let session = FakeSession()
+        let handler = AudioSessionHandler(session: session)
+        handler.claimForPlayback()
+        handler.handleInterruption(.began, options: [])
+        handler.claimForPlayback()
+        XCTAssertEqual(session.isActive, [true, true])
+    }
 }

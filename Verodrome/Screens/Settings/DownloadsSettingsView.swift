@@ -77,18 +77,11 @@ struct DownloadsSettingsView: View {
                         Text(setting.label).tag(setting)
                     }
                 }
-                .onChange(of: settings.artworkDownloadSetting) { _, value in
-                    settings.save()
-                    if let key = AccountStore.shared.activeAccountKey() {
-                        var account = settings.loadAccountSettings(for: key)
-                        account.artworkDownloadSetting = value
-                        settings.saveAccountSettings(account, for: key)
-                    }
-                }
+                .onChange(of: settings.artworkDownloadSetting) { _, _ in settings.save() }
             } header: {
                 Text("Artwork")
             } footer: {
-                Text("Cover art is cached as it is displayed. Clear the cache from Storage.")
+                Text("Cover art is downloaded as it is displayed, and kept. With Never, or away from Wi-Fi, only covers already on this device show. Clear them from Storage.")
             }
         }
         .verodromePlainList()

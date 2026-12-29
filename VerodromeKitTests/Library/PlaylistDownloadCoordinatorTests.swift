@@ -46,6 +46,7 @@ final class PlaylistDownloadCoordinatorTests: XCTestCase {
 
     override func setUp() async throws {
         try await super.setUp()
+        useIdsWithoutAccounts()
         storage = PersistentStorage(inMemory: true)
         repository = LibraryRepository(storage: storage)
         account = try repository.getOrCreateAccount(
@@ -66,7 +67,7 @@ final class PlaylistDownloadCoordinatorTests: XCTestCase {
         return PlaylistDownloadCoordinator(
             downloader: downloader,
             repositoryProvider: { [weak self] in self?.repository },
-            accountProvider: { [weak self] in self?.account },
+            accountsProvider: { [weak self] in [self?.account].compactMap { $0 } },
             removeDownload: { [weak self] song in
                 self?.removed.append(song.remoteId)
                 song.cacheReason = .none

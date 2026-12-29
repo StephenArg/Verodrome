@@ -138,7 +138,7 @@ struct SongDownloadStatusView: View {
     @ObservedObject private var downloadCenter = DownloadCenter.shared
 
     private var status: DownloadStatus {
-        downloadCenter.status(for: song.remoteId, isDownloaded: song.isDownloadedLocally)
+        downloadCenter.status(for: song.playableId, isDownloaded: song.isDownloadedLocally)
     }
 
     var body: some View {
@@ -188,8 +188,8 @@ struct SongsDownloadSummary {
 
     init(songs: [Song], center: DownloadCenter) {
         self.init(
-            songRemoteIds: songs.map(\.remoteId),
-            downloadedIds: Set(songs.filter(\.isDownloadedLocally).map(\.remoteId)),
+            songIds: songs.map(\.playableId),
+            downloadedIds: Set(songs.filter(\.isDownloadedLocally).map(\.playableId)),
             trackTotal: songs.count,
             center: center
         )
@@ -198,22 +198,22 @@ struct SongsDownloadSummary {
     /// Album rows often know a server `trackCount` before every song is in the local
     /// store — prefer that as the denominator so a 3-of-12 cache reads as partial.
     init(album: Album, center: DownloadCenter) {
-        let songs = Array(album.songs)
+        let songs = album.songs.listed
         self.init(
-            songRemoteIds: songs.map(\.remoteId),
-            downloadedIds: Set(songs.filter(\.isDownloadedLocally).map(\.remoteId)),
+            songIds: songs.map(\.playableId),
+            downloadedIds: Set(songs.filter(\.isDownloadedLocally).map(\.playableId)),
             trackTotal: max(album.trackCount, songs.count),
             center: center
         )
     }
 
     init(
-        songRemoteIds: [String],
+        songIds: [String],
         downloadedIds: Set<String>,
         trackTotal: Int,
         center: DownloadCenter
     ) {
-        let ids = songRemoteIds
+        let ids = songIds
         // Session completions can land before a list refetch sees `relFilePath`.
         let effectiveDownloaded = downloadedIds.union(ids.filter { center.completedIds.contains($0) })
         total = max(trackTotal, ids.count)

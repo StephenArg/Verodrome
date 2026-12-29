@@ -25,7 +25,7 @@ protocol LibraryRow: Identifiable, Sendable, Hashable where ID == String {
     var playableId: String? { get }
     /// Song remote ids belonging to this row (albums). Empty for artists/genres/…
     /// Used to overlay live download state from `DownloadCenter` without refetching.
-    var songRemoteIds: [String] { get }
+    var songIds: [String] { get }
     /// Tracks already on disk when the snapshot was built.
     var downloadedSongIds: Set<String> { get }
     /// Server track count when known — denominator for partial vs full downloads.
@@ -38,7 +38,7 @@ extension LibraryRow {
     var isFavorite: Bool { false }
     var isSmartPlaylist: Bool { false }
     var playableId: String? { nil }
-    var songRemoteIds: [String] { [] }
+    var songIds: [String] { [] }
     var downloadedSongIds: Set<String> { [] }
     var trackTotal: Int { 0 }
 }
@@ -79,7 +79,7 @@ struct LibraryRowSnapshot: LibraryRow {
     let isFavorite: Bool
     let isSmartPlaylist: Bool
     let playableId: String?
-    let songRemoteIds: [String]
+    let songIds: [String]
     let downloadedSongIds: Set<String>
     let trackTotal: Int
 
@@ -96,7 +96,7 @@ struct LibraryRowSnapshot: LibraryRow {
         isFavorite: Bool = false,
         isSmartPlaylist: Bool = false,
         playableId: String? = nil,
-        songRemoteIds: [String] = [],
+        songIds: [String] = [],
         downloadedSongIds: Set<String> = [],
         trackTotal: Int = 0
     ) {
@@ -112,7 +112,7 @@ struct LibraryRowSnapshot: LibraryRow {
         self.isFavorite = isFavorite
         self.isSmartPlaylist = isSmartPlaylist
         self.playableId = playableId
-        self.songRemoteIds = songRemoteIds
+        self.songIds = songIds
         self.downloadedSongIds = downloadedSongIds
         self.trackTotal = trackTotal
     }
@@ -472,7 +472,7 @@ final class IndexedEntityTableController<Item: LibraryRow>: UIViewController, UI
         }
     }
 
-    /// Identity, counts, and artwork — everything a library row shows that can change
+    /// Identity, name, counts, and artwork — everything a library row shows that can change
     /// without the table's shape changing.
     private static func fingerprint(sections: [LibraryRowSection<Item>], isSectioned: Bool) -> String {
         var parts: [String] = [isSectioned ? "1" : "0", String(sections.count)]
@@ -482,6 +482,7 @@ final class IndexedEntityTableController<Item: LibraryRow>: UIViewController, UI
             parts.append(String(section.items.count))
             for item in section.items {
                 parts.append(item.id)
+                parts.append(item.title)
                 parts.append(item.subtitle)
                 parts.append(item.artworkToken ?? "")
                 parts.append(item.isExplicit ? "E" : "")
@@ -491,9 +492,9 @@ final class IndexedEntityTableController<Item: LibraryRow>: UIViewController, UI
     }
 
     private static func downloadStatus(for item: Item) -> DownloadStatus {
-        guard !item.songRemoteIds.isEmpty || item.trackTotal > 0 else { return .none }
+        guard !item.songIds.isEmpty || item.trackTotal > 0 else { return .none }
         return SongsDownloadSummary(
-            songRemoteIds: item.songRemoteIds,
+            songIds: item.songIds,
             downloadedIds: item.downloadedSongIds,
             trackTotal: item.trackTotal,
             center: DownloadCenter.shared

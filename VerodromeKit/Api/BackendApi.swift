@@ -5,6 +5,9 @@ public enum BackendApiError: Error, Sendable, LocalizedError {
     case unsupportedOperation(String)
     case invalidURL
     case server(String)
+    /// The request never got an answer: no connection, a server that is down, a timeout.
+    /// Says nothing about whether the server would have accepted it.
+    case unreachable(String)
     /// The server answered, but with a status that carries meaning of its own —
     /// Navidrome replies `501` in plain text for endpoints an admin has switched off,
     /// which is not expressible in the Subsonic error envelope.
@@ -13,7 +16,7 @@ public enum BackendApiError: Error, Sendable, LocalizedError {
 
     /// Builds the most specific case an HTTP failure supports.
     static func from(status: Int?, message: String) -> BackendApiError {
-        guard let status else { return .server(message) }
+        guard let status else { return .unreachable(message) }
         return status == 501 ? .notImplemented : .http(status: status, message: message)
     }
 
@@ -25,7 +28,7 @@ public enum BackendApiError: Error, Sendable, LocalizedError {
             return "Unsupported operation: \(detail)"
         case .invalidURL:
             return "Could not build a valid server URL."
-        case .server(let message):
+        case .server(let message), .unreachable(let message):
             return message
         case .http(let status, let message):
             return "[\(status)] \(message)"
@@ -54,6 +57,9 @@ public protocol BackendApi: AnyObject, Sendable {
 
     func serverInfo() async throws -> ServerInfo
     func ping() async throws
+    /// Called before a stream, download or cover address is made, for servers whose sign-in
+    /// runs out.
+    func refreshSessionIfNeeded() async throws
 
     /// Share management, when the backend speaks a dialect that offers it.
     var sharing: ShareManaging? { get }
@@ -61,4 +67,5 @@ public protocol BackendApi: AnyObject, Sendable {
 
 public extension BackendApi {
     var sharing: ShareManaging? { nil }
+    func refreshSessionIfNeeded() async throws {}
 }

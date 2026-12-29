@@ -34,7 +34,7 @@ struct ArtistDetailView: View {
                     DetailHeader(
                         title: artist.name,
                         subtitle: headerSubtitle(for: artist),
-                        artworkURL: artist.artworkToken,
+                        artworkURL: artist.coverID,
                         tintToken: backgroundArtworkToken,
                         tintKey: tintKey,
                         symbol: "person.fill",
@@ -74,7 +74,7 @@ struct ArtistDetailView: View {
                             EntityRow(
                                 title: album.title,
                                 subtitle: album.year.map(String.init) ?? "",
-                                artworkURL: album.artworkToken,
+                                artworkURL: album.coverID,
                                 // Avoid `SongsDownloadSummary(album:)` — it faults every
                                 // track relationship on each body pass while sync merges.
                                 downloadStatus: downloadStatus(for: album),
@@ -94,11 +94,11 @@ struct ArtistDetailView: View {
                                 EntityRow(
                                     title: song.title,
                                     subtitle: song.displayAlbum,
-                                    artworkURL: song.displayArtworkToken,
-                                    isPlaying: nowPlaying.currentItem?.playableId == song.remoteId,
+                                    artworkURL: song.displayCoverID,
+                                    isPlaying: nowPlaying.currentItem?.playableId == song.playableId,
                                     trailing: formatDuration(song.displayDuration),
                                     downloadStatus: downloadCenter.status(
-                                        for: song.remoteId,
+                                        for: song.playableId,
                                         isDownloaded: song.isDownloadedLocally
                                     ),
                                     isExplicit: song.isLyricsExplicit
@@ -131,8 +131,11 @@ struct ArtistDetailView: View {
             showAllPopular = false
             reloadArtistContent()
             await hydratePopularFromCache()
-            guard let remoteId = artists.first?.remoteId else { return }
-            try? await VerodromeKit.shared.ensureActiveLibrarySyncer()?.sync(artistId: remoteId)
+            guard let artist = artists.first else { return }
+            for artist in ArtistDiscography.everywhere(artist) {
+                let syncer = try? await VerodromeKit.shared.ensureLibrarySyncer(forAccount: artist.accountKey)
+                try? await syncer?.sync(artistId: artist.remoteId)
+            }
             reloadArtistContent()
             startTrackFillIfNeeded()
             await loadTopSongsIfNeeded()
@@ -166,8 +169,8 @@ struct ArtistDetailView: View {
     /// Servers frequently ship no artist image, so fall back to the newest album's
     /// cover rather than leaving the screen on a flat untinted background.
     private var backgroundArtworkToken: String? {
-        if let token = artists.first?.artworkToken, !token.isEmpty { return token }
-        return artistAlbums.first?.artworkToken
+        if let token = artists.first?.coverID, !token.isEmpty { return token }
+        return artistAlbums.first?.coverID
     }
 
     /// Keyed by the artist, not the cover, so the fallback album's art can change
@@ -228,6 +231,7 @@ struct ArtistDetailView: View {
                     subject: ShareSubject(
                         resourceType: .artist,
                         resourceIds: [artist.remoteId],
+                        accountKey: artist.accountKey,
                         title: artist.name,
                         subtitle: headerSubtitle(for: artist),
                         artwork: backgroundArtworkToken.map { ArtworkRef(id: $0, kind: .artist) }
@@ -253,7 +257,8 @@ struct ArtistDetailView: View {
 
     /// Prefer stored counts when album tracks haven't been backfilled yet.
     private func headerSubtitle(for artist: Artist) -> String {
-        let albums = max(artist.albumCount, artistAlbums.count)
+        let everywhere = ArtistDiscography.everywhere(artist)
+        let albums = max(everywhere.reduce(0) { $0 + $1.albumCount }, artistAlbums.count)
         let songs = totalSongCount(for: artist)
         return "\(albums) albums · \(songs) songs"
     }
@@ -263,7 +268,8 @@ struct ArtistDetailView: View {
             // Prefer denormalized `trackCount` — never walk `album.songs` here.
             partial + max(album.trackCount, 0)
         }
-        return max(artist.songCount, artistSongs.count, fromAlbumTracks)
+        let stored = ArtistDiscography.everywhere(artist).reduce(0) { $0 + $1.songCount }
+        return max(stored, artistSongs.count, fromAlbumTracks)
     }
 
     private func reloadArtistContent() {
@@ -276,12 +282,8 @@ struct ArtistDetailView: View {
         artistAlbums = ArtistDiscography.albums(of: artist)
 
         // Only the artist relationship — merging every album's songs faults the whole
-        // discography on each reload while a background fill is running. A credit-only
-        // artist has none, so their credited tracks stand in.
-        let ownSongs = ArtistDiscography.isCreditOnly(artist)
-            ? ArtistDiscography.creditedSongs(of: artist)
-            : artist.songs
-        artistSongs = ArtistDiscography.ordered(ownSongs, albums: artistAlbums)
+        // discography on each reload while a background fill is running.
+        artistSongs = ArtistDiscography.ordered(ArtistDiscography.ownSongs(of: artist), albums: artistAlbums)
     }
 
     private var displayedArtistSongs: [Song] {
@@ -328,13 +330,13 @@ struct ArtistDetailView: View {
             EntityRow(
                 title: local?.title ?? ingest.title,
                 subtitle: local?.displayAlbum ?? ingest.albumName ?? "",
-                artworkURL: local?.displayArtworkToken ?? ingest.artId,
-                isPlaying: nowPlaying.currentItem?.playableId == ingest.id,
+                artworkURL: local?.displayCoverID ?? queueItem(for: ingest).artworkId,
+                isPlaying: nowPlaying.currentItem?.playableId == queueItem(for: ingest).playableId,
                 trailing: formatDuration(local?.displayDuration ?? ingest.duration ?? 0),
                 trackNumber: rank,
                 showsArtworkBesideNumber: true,
                 downloadStatus: local.map {
-                    downloadCenter.status(for: $0.remoteId, isDownloaded: $0.isDownloadedLocally)
+                    downloadCenter.status(for: $0.playableId, isDownloaded: $0.isDownloadedLocally)
                 },
                 isExplicit: local?.isLyricsExplicit ?? false
             )
@@ -361,7 +363,13 @@ struct ArtistDetailView: View {
     }
 
     private func localSong(for ingest: IngestSong) -> Song? {
-        artistSongs.first { $0.remoteId == ingest.id }
+        let id = compoundSongId(ingest.id)
+        return artistSongs.first { $0.compoundRemoteId == id }
+    }
+
+    /// The popular songs come from the server of this artist's account.
+    private func queueItem(for ingest: IngestSong) -> QueueItem {
+        QueueItem.from(ingest, account: artists.first?.accountKey)
     }
 
     private func compoundSongId(_ remoteId: String) -> String {
@@ -404,7 +412,7 @@ struct ArtistDetailView: View {
             if songCount > 0 { topSongs = [] }
             return
         }
-        guard let provider = try? await VerodromeKit.shared.ensureActiveLibrarySyncer() as? any TopSongProviding else {
+        guard let provider = try? await VerodromeKit.shared.ensureLibrarySyncer(forAccount: artist.accountKey) as? any TopSongProviding else {
             return
         }
         let visible: [IngestSong]
@@ -439,13 +447,13 @@ struct ArtistDetailView: View {
     /// the first paint. Cancelled as soon as the user opens an album.
     private func startTrackFillIfNeeded() {
         trackFillTask?.cancel()
-        let albumIds = artistAlbums.map(\.remoteId)
-        guard !albumIds.isEmpty else { return }
+        let albums = artistAlbums.map { (account: $0.accountKey, id: $0.remoteId) }
+        guard !albums.isEmpty else { return }
         trackFillTask = Task {
-            guard let syncer = try? await VerodromeKit.shared.ensureActiveLibrarySyncer() else { return }
-            for albumId in albumIds {
+            for album in albums {
                 guard !Task.isCancelled else { return }
-                try? await syncer.sync(albumId: albumId)
+                let syncer = try? await VerodromeKit.shared.ensureLibrarySyncer(forAccount: album.account)
+                try? await syncer?.sync(albumId: album.id)
                 await Task.yield()
                 guard !Task.isCancelled else { return }
                 reloadArtistContent()
@@ -459,8 +467,8 @@ struct ArtistDetailView: View {
         let songs = artistSongs.filter { $0.albumTitle == title }
         guard !songs.isEmpty else { return nil }
         return SongsDownloadSummary(
-            songRemoteIds: songs.map(\.remoteId),
-            downloadedIds: Set(songs.filter(\.isDownloadedLocally).map(\.remoteId)),
+            songIds: songs.map(\.playableId),
+            downloadedIds: Set(songs.filter(\.isDownloadedLocally).map(\.playableId)),
             trackTotal: max(album.trackCount, songs.count),
             center: downloadCenter
         ).status
@@ -515,7 +523,7 @@ struct ArtistDetailView: View {
             if let local = localSong(for: ingest) {
                 return QueueItem.from(local)
             }
-            return QueueItem.from(ingest)
+            return queueItem(for: ingest)
         }
         guard !items.isEmpty else { return }
         let origin = artists.first.map { QueueOrigin.artist($0.name) }

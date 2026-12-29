@@ -18,8 +18,9 @@ public enum DeepLinkRouter {
         let path = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")).lowercased()
         let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
         func query(_ name: String) -> String? {
-            items.first(where: { $0.name == name })?.value?
-                .removingPercentEncoding?
+            // `queryItems` are decoded already. Links made for older versions are encoded twice.
+            items.first(where: { $0.name == name })?.value
+                .map { $0.removingPercentEncoding ?? $0 }?
                 .trimmingCharacters(in: .whitespacesAndNewlines)
         }
 

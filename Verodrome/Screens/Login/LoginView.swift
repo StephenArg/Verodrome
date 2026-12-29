@@ -2,6 +2,8 @@ import SwiftUI
 import VerodromeKit
 
 struct LoginView: View {
+    /// Closes the sheet this is in when it adds another account.
+    var onSuccess: () -> Void = {}
     @EnvironmentObject private var account: AccountStore
     @State private var serverURL = ""
     @State private var username = ""
@@ -21,7 +23,7 @@ struct LoginView: View {
                         .keyboardType(.URL)
                         .autocorrectionDisabled()
                         .onChange(of: serverURL) { _, newValue in
-                            Task { detectedAPI = await account.detectApiType(for: newValue) }
+                            detectedAPI = account.detectApiType(for: newValue)
                         }
 
                     if let detectedAPI {
@@ -86,6 +88,7 @@ struct LoginView: View {
         Task {
             do {
                 try await account.login(serverURL: serverURL, username: username, password: password)
+                onSuccess()
             } catch {
                 errorTitle = "Connection Failed"
                 errorMessage = error.localizedDescription

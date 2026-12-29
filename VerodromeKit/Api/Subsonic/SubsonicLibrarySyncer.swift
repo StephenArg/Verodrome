@@ -34,11 +34,11 @@ public final class SubsonicLibrarySyncer: LibrarySyncer, @unchecked Sendable {
 
     private func pullCatalog(progress: @escaping LibrarySyncProgressHandler) async throws {
         CommonLibrarySyncer.report(progress, "Fetching genres…", stage: .genres)
-        do {
+        try await CommonLibrarySyncer.optional {
             let genresData = try await server.getGenres()
             let genres = try SubsonicParsers.parseGenres(data: genresData)
             try await ingestor.ingest(genres: genres)
-        } catch {
+        } unsupported: {
             CommonLibrarySyncer.report(progress, "Genres not supported by server (skipped).")
         }
 
@@ -61,20 +61,20 @@ public final class SubsonicLibrarySyncer: LibrarySyncer, @unchecked Sendable {
 
         // Navidrome (and some other servers) return HTTP 501 for podcast endpoints.
         CommonLibrarySyncer.report(progress, "Fetching podcasts…", stage: .podcasts)
-        do {
+        try await CommonLibrarySyncer.optional {
             let podcastsData = try await server.getPodcasts()
             let podcasts = try SubsonicParsers.parsePodcasts(data: podcastsData)
             try await ingestor.ingest(podcasts: podcasts)
-        } catch {
+        } unsupported: {
             CommonLibrarySyncer.report(progress, "Podcasts not supported by server (skipped).")
         }
 
         CommonLibrarySyncer.report(progress, "Fetching radios…", stage: .radios)
-        do {
+        try await CommonLibrarySyncer.optional {
             let radiosData = try await server.getInternetRadioStations()
             let radios = try SubsonicParsers.parseRadios(data: radiosData)
             try await ingestor.ingest(radios: radios)
-        } catch {
+        } unsupported: {
             CommonLibrarySyncer.report(progress, "Radios not supported by server (skipped).")
         }
     }
@@ -87,6 +87,7 @@ public final class SubsonicLibrarySyncer: LibrarySyncer, @unchecked Sendable {
                 try await syncAllSongsInBulk(native, progress: progress)
                 return
             } catch {
+                try Task.checkCancellation()
                 // The native API is undocumented and can change under us, so anything
                 // unexpected drops to the album crawl rather than failing the sync.
                 await EventLogger.shared.warning(
@@ -111,15 +112,18 @@ public final class SubsonicLibrarySyncer: LibrarySyncer, @unchecked Sendable {
         var ingested = 0
         var total: Int?
         var roles = ArtistRoleIndex()
+        var listing = SongListing()
 
         while true {
+            try Task.checkCancellation()
             let page = try await native.songs(offset: ingested, limit: pageSize)
-            if page.songs.isEmpty { break }
+            if page.rowIds.isEmpty { break }
 
             try await ingestor.ingest(songs: page.songs)
             roles.add(page.songs)
-            ingested += page.songs.count
+            ingested += page.rowIds.count
             total = page.total ?? total
+            listing.add(rows: page.rowIds, songs: page.songs.map(\.id), total: page.total)
 
             let counted = total.map { "\(ingested) of \($0) songs" } ?? "\(ingested) songs"
             CommonLibrarySyncer.report(
@@ -130,13 +134,16 @@ public final class SubsonicLibrarySyncer: LibrarySyncer, @unchecked Sendable {
             )
 
             if let total, ingested >= total { break }
-            if page.songs.count < pageSize { break }
+            if page.rowIds.count < pageSize { break }
         }
 
         // Only a complete pass knows every role an artist holds; a partial one would
         // drop roles credited on pages it never reached.
         if !roles.isEmpty {
             try await ingestor.applyArtistRoles(roles)
+        }
+        if listing.isComplete {
+            try await ingestor.removeSongs(except: listing.songs)
         }
 
         CommonLibrarySyncer.report(progress, "Track sync complete.", fraction: 1)
@@ -151,9 +158,11 @@ public final class SubsonicLibrarySyncer: LibrarySyncer, @unchecked Sendable {
 
         var completed = 0
         for album in albums {
+            try Task.checkCancellation()
             let detail = try await server.getAlbum(id: album.id)
             let parsed = try SubsonicParsers.parseAlbumDetail(data: detail)
             try await ingestor.ingest(songs: parsed.songs)
+            try await removeOthers(of: album.id, than: parsed.songs)
             completed += 1
             // One report per album would republish faster than the UI can use; every
             // fifth still moves the number often enough to read as progress.
@@ -176,6 +185,14 @@ public final class SubsonicLibrarySyncer: LibrarySyncer, @unchecked Sendable {
         let parsed = try SubsonicParsers.parseAlbumDetail(data: data)
         try await ingestor.ingest(albums: parsed.albums)
         try await ingestor.ingest(songs: parsed.songs)
+        try await removeOthers(of: albumId, than: parsed.songs)
+    }
+
+    /// An album is always listed whole. One without any songs is taken for a server that has
+    /// lost sight of its files for now.
+    private func removeOthers(of albumId: String, than songs: [IngestSong]) async throws {
+        guard !songs.isEmpty else { return }
+        try await ingestor.removeSongs(ofAlbum: albumId, except: Set(songs.map(\.id)))
     }
 
     public func fetchSongUserState(playableId: String) async throws -> SongUserState {
@@ -206,12 +223,9 @@ public final class SubsonicLibrarySyncer: LibrarySyncer, @unchecked Sendable {
 
     public func sync(podcastId: String) async throws {
         try CommonLibrarySyncer.requireNetwork(isConnected: isConnected())
-        do {
-            let data = try await server.getPodcastEpisodes(id: podcastId)
-            let episodes = try SubsonicParsers.parsePodcastEpisodes(data: data, podcastId: podcastId)
-            try await ingestor.ingest(episodes: episodes)
-        } catch {
-            // Server may not implement podcast episode APIs (e.g. Navidrome → HTTP 501).
+        // Server may not implement podcasts (e.g. Navidrome → HTTP 501).
+        try await CommonLibrarySyncer.optional {
+            try await pullEpisodes(of: podcastId)
         }
     }
 
@@ -291,7 +305,7 @@ public final class SubsonicLibrarySyncer: LibrarySyncer, @unchecked Sendable {
 
     public func scrobble(playableId: String, timestamp: Date, duration: TimeInterval?) async throws {
         _ = duration
-        try await server.scrobble(id: playableId, time: timestamp)
+        try await server.scrobble(id: ScopedID.episodeId(of: playableId) ?? playableId, time: timestamp)
     }
 
     public func reportPlayback(_ report: PlaybackReport) async throws {
@@ -346,19 +360,18 @@ public final class SubsonicLibrarySyncer: LibrarySyncer, @unchecked Sendable {
 
     public func syncPodcasts() async throws {
         try CommonLibrarySyncer.requireNetwork(isConnected: isConnected())
-        do {
+        // Navidrome and some other Subsonic servers return HTTP 501 for podcasts.
+        try await CommonLibrarySyncer.optional {
             let data = try await server.getPodcasts()
             let podcasts = try SubsonicParsers.parsePodcasts(data: data)
             try await ingestor.ingest(podcasts: podcasts)
-
-            for podcast in podcasts {
-                let episodesData = try await server.getPodcastEpisodes(id: podcast.id)
-                let episodes = try SubsonicParsers.parsePodcastEpisodes(data: episodesData, podcastId: podcast.id)
-                try await ingestor.ingest(episodes: episodes)
-            }
-        } catch {
-            // Navidrome and some other Subsonic servers return HTTP 501 for podcasts.
+            for podcast in podcasts { try await pullEpisodes(of: podcast.id) }
         }
+    }
+
+    private func pullEpisodes(of podcastId: String) async throws {
+        let data = try await server.getPodcast(id: podcastId)
+        try await ingestor.ingest(episodes: SubsonicParsers.parsePodcastEpisodes(data: data, podcastId: podcastId))
     }
 
     @discardableResult
@@ -380,10 +393,25 @@ public final class SubsonicLibrarySyncer: LibrarySyncer, @unchecked Sendable {
         try CommonLibrarySyncer.requireNetwork(isConnected: isConnected())
         guard let folderId else {
             let folders = try await listMusicFolders()
-            return folders.map { DirectoryEntry(id: $0.id, name: $0.name, kind: .folder) }
+            // A list of one is a detour.
+            if folders.count == 1 { return try await indexes(ofMusicFolder: folders[0].id) }
+            return folders.map {
+                DirectoryEntry(id: Self.musicFolderPrefix + $0.id, name: $0.name, kind: .folder)
+            }
+        }
+        if folderId.hasPrefix(Self.musicFolderPrefix) {
+            return try await indexes(ofMusicFolder: String(folderId.dropFirst(Self.musicFolderPrefix.count)))
         }
         let data = try await server.getMusicDirectory(id: folderId)
         return try SubsonicParsers.parseMusicDirectory(data: data)
+    }
+
+    /// Marks the top-level music folders. They are numbered apart from the directories in
+    /// them, and are opened with another request.
+    private static let musicFolderPrefix = "musicFolder:"
+
+    private func indexes(ofMusicFolder id: String) async throws -> [DirectoryEntry] {
+        try SubsonicParsers.parseIndexes(data: try await server.getIndexes(musicFolderId: id))
     }
 }
 
@@ -461,9 +489,9 @@ extension SubsonicLibrarySyncer: RandomSongProviding {
         let offset = cursor?.offset ?? 0
         let page = try await native.randomSongs(seed: seed, offset: offset, limit: count)
 
-        let nextOffset = offset + page.songs.count
+        let nextOffset = offset + page.rowIds.count
         let total = page.total ?? cursor?.total
-        let isExhausted = page.songs.count < count || total.map { nextOffset >= $0 } == true
+        let isExhausted = page.rowIds.count < count || total.map { nextOffset >= $0 } == true
 
         return RandomSongBatch(
             songs: page.songs,

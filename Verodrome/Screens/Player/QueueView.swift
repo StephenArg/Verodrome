@@ -121,12 +121,7 @@ struct QueueView: View {
             .navigationDestination(item: $selectedAlbumId) { AlbumDetailView(albumID: $0) }
             .navigationDestination(item: $selectedArtistId) { ArtistDetailView(artistID: $0) }
             .sheet(item: $playlistTarget) { song in
-                PlaylistSelectorView { playlist in
-                    Task {
-                        try? await LibraryActions.shared.addSongs([song], to: playlist)
-                        ActionToast.addedToPlaylist(playlist.name)
-                    }
-                }
+                PlaylistSelectorView(songs: [song])
             }
             .background {
                 // List keeps contentOffset across inserts, so a new "Added to Queue" row

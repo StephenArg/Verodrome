@@ -303,12 +303,14 @@ enum SubsonicParsers {
         let root = try GenericXmlParser().parse(data: data)
         let channels = root.firstChild(named: "podcasts")?.children(named: "channel") ?? root.descendants(named: "channel")
         return channels.compactMap { node in
-            if let status = node.attributes["status"], status == "error" { return nil }
             let id = node.attributes["id"] ?? ""
-            guard !id.isEmpty else { return nil }
+            let title = node.attributes["title"] ?? node.text
+            // A feed that can't be reached for now keeps its episodes. One that never could
+            // has no name either.
+            guard !id.isEmpty, node.attributes["status"] != "error" || !title.isEmpty else { return nil }
             return IngestPodcast(
                 id: id,
-                title: node.attributes["title"] ?? node.text,
+                title: title,
                 description: node.attributes["description"],
                 artId: firstNonEmpty(
                     node.attributes["coverArt"],
@@ -321,10 +323,13 @@ enum SubsonicParsers {
     static func parsePodcastEpisodes(data: Data, podcastId: String) throws -> [IngestPodcastEpisode] {
         try checkForError(data: data)
         let root = try GenericXmlParser().parse(data: data)
-        let episodes = root.firstChild(named: "episodes")?.children(named: "episode") ?? root.descendants(named: "episode")
-        return episodes.map { node in
-            IngestPodcastEpisode(
-                id: node.attributes["id"] ?? "",
+        return root.descendants(named: "episode").compactMap { node in
+            // The server lists episodes it hasn't downloaded, or no longer has. Those that play
+            // do so by the id of their file.
+            guard ["completed", nil].contains(node.attributes["status"]),
+                  let id = firstNonEmpty(node.attributes["streamId"], node.attributes["id"]) else { return nil }
+            return IngestPodcastEpisode(
+                id: id,
                 podcastId: podcastId,
                 title: node.attributes["title"] ?? "",
                 publishDate: dateValue(node.attributes["publishDate"] ?? node.attributes["created"]),
@@ -359,6 +364,33 @@ enum SubsonicParsers {
         let root = try GenericXmlParser().parse(data: data)
         let folders = root.firstChild(named: "musicFolders")?.children(named: "musicFolder") ?? []
         return folders.map { RemoteMusicFolder(id: $0.attributes["id"] ?? "", name: $0.attributes["name"] ?? "") }
+    }
+
+    /// What is at the top of a music folder: directories by first letter, then loose files.
+    static func parseIndexes(data: Data) throws -> [DirectoryEntry] {
+        try checkForError(data: data)
+        let root = try GenericXmlParser().parse(data: data)
+        guard let indexes = root.firstChild(named: "indexes") else { return [] }
+        let folders = indexes.children(named: "index").flatMap { $0.children(named: "artist") }.map { node in
+            DirectoryEntry(
+                id: node.attributes["id"] ?? "",
+                name: node.attributes["name"] ?? "",
+                kind: .folder,
+                coverArtId: node.attributes["coverArt"]
+            )
+        }
+        let files = indexes.children(named: "child").map { node in
+            DirectoryEntry(
+                id: node.attributes["id"] ?? "",
+                name: node.attributes["title"] ?? node.attributes["name"] ?? "",
+                kind: node.attributes["isDir"] == "true" ? .folder : .song,
+                coverArtId: node.attributes["coverArt"],
+                artistName: node.attributes["artist"],
+                albumName: node.attributes["album"],
+                duration: timeInterval(node.attributes["duration"])
+            )
+        }
+        return (folders + files).filter { !$0.id.isEmpty }
     }
 
     static func parseMusicDirectory(data: Data) throws -> [DirectoryEntry] {

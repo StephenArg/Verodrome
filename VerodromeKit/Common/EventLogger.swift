@@ -29,6 +29,7 @@ public actor EventLogger {
     private init() {}
 
     public func log(_ level: LogLevel, category: String, _ message: String) {
+        let message = LogPrivacy.withoutSignIn(message)
         let snapshot = LogEntrySnapshot(level: level, category: category, message: message)
         entries.append(snapshot)
         if entries.count > maxEntries {
@@ -75,5 +76,32 @@ public actor EventLogger {
 
     public func clear() {
         entries.removeAll()
+    }
+}
+
+/// Keeps a server sign-in out of the logs.
+///
+/// Subsonic and Ampache put it in the address of every request (a token, an API key, or on
+/// old servers the password itself), and errors quote the address they failed on.
+enum LogPrivacy {
+    private static let query = try! NSRegularExpression(
+        pattern: #"([A-Za-z][A-Za-z0-9+.-]*://[^\s?"'<>]*)\?[^\s"'<>]*"#
+    )
+    /// `https://name:password@host`
+    private static let userInfo = try! NSRegularExpression(
+        pattern: #"([A-Za-z][A-Za-z0-9+.-]*://)[^\s/?#"'<>]+@"#
+    )
+
+    static func withoutSignIn(_ text: String) -> String {
+        guard text.contains("://") else { return text }
+        var result = text
+        for (expression, template) in [(query, "$1?…"), (userInfo, "$1…@")] {
+            result = expression.stringByReplacingMatches(
+                in: result,
+                range: NSRange(result.startIndex..., in: result),
+                withTemplate: template
+            )
+        }
+        return result
     }
 }

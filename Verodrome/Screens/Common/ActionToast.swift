@@ -80,11 +80,47 @@ enum ActionToast {
         return result
     }
 
-    /// Toggles favorite and confirms with Liked / Unliked.
+    /// Toggles favorite and confirms with Liked / Unliked, or says that it didn't work.
     static func toggleFavorite(song: Song) async {
-        let liking = !song.isFavorite
-        try? await LibraryActions.shared.toggleFavorite(song: song)
-        songLiked(liking)
+        await toggleFavorite(liking: !song.isFavorite) {
+            try await LibraryActions.shared.toggleFavorite(song: song)
+        }
+    }
+
+    static func toggleFavorite(album: Album) async {
+        await toggleFavorite(liking: !album.isFavorite) {
+            try await LibraryActions.shared.toggleFavorite(album: album)
+        }
+    }
+
+    private static func toggleFavorite(liking: Bool, _ toggle: () async throws -> Void) async {
+        do {
+            try await toggle()
+            songLiked(liking)
+        } catch {
+            show(liking ? "Couldn't like it" : "Couldn't unlike it")
+            await EventLogger.shared.warning("library", "Couldn't change a favorite: \(error.localizedDescription)")
+        }
+    }
+
+    /// Adds songs to a playlist and says how it went. A playlist holds songs of its own
+    /// account only, so in a mixed library some of them may have to be left out.
+    static func add(_ songs: [Song], to playlist: Playlist) async {
+        let name = playlist.name
+        let fitting = songs.filter { $0.accountKey == playlist.accountKey }
+        do {
+            guard !fitting.isEmpty else { throw PlaylistEditError.otherAccount }
+            try await LibraryActions.shared.addSongs(fitting, to: playlist)
+            if fitting.count == songs.count {
+                addedToPlaylist(name)
+            } else {
+                show("Added \(fitting.count) of \(songs.count) songs to \(name)")
+            }
+        } catch {
+            let isRejected = LibraryActions.shared.notePlaylistEditRejected(playlist, error: error)
+            show(isRejected ? "\(name) can't be edited" : "Couldn't add to \(name)")
+            await EventLogger.shared.warning("library", "Couldn't add to playlist “\(name)”: \(error.localizedDescription)")
+        }
     }
 
     /// Makes the song a favorite and confirms with Liked. Unlike a toggle, a second tap that

@@ -22,8 +22,8 @@ struct PodcastDetailView: View {
                 Section {
                     DetailHeader(
                         title: podcast.title,
-                        subtitle: "\(podcast.author ?? "") · \(episodes.count) episodes",
-                        artworkURL: podcast.artworkToken,
+                        subtitle: podcast.rowSubtitle(episodeCount: max(episodes.count, podcast.episodeCount)),
+                        artworkURL: podcast.coverID,
                         symbol: "mic.fill",
                         onPlay: { play(from: 0) },
                         onShuffle: { play(shuffle: true) }
@@ -41,7 +41,7 @@ struct PodcastDetailView: View {
                                 title: episode.title,
                                 subtitle: podcast.title,
                                 symbol: "mic.fill",
-                                isPlaying: nowPlaying.currentItem?.playableId == episode.remoteId,
+                                isPlaying: nowPlaying.currentItem?.playableId == episode.playableId,
                                 trailing: formatDuration(episode.playDuration)
                             )
                         }
@@ -52,11 +52,11 @@ struct PodcastDetailView: View {
         }
         .detailCollapsingNavTitle(podcasts.first?.title ?? "")
         .navigationBarTitleDisplayMode(.inline)
-        .task(id: podcasts.first?.remoteId) {
+        .task(id: podcasts.first?.compoundRemoteId) {
             guard let podcast = podcasts.first else { return }
             loadEpisodes(for: podcast)
-            guard let remoteId = podcasts.first?.remoteId else { return }
-            try? await VerodromeKit.shared.ensureActiveLibrarySyncer()?.sync(podcastId: remoteId)
+            let syncer = try? await VerodromeKit.shared.ensureLibrarySyncer(forAccount: podcast.accountKey)
+            try? await syncer?.sync(podcastId: podcast.remoteId)
             if let podcast = podcasts.first {
                 loadEpisodes(for: podcast)
             }
@@ -64,7 +64,7 @@ struct PodcastDetailView: View {
     }
 
     private func loadEpisodes(for podcast: Podcast) {
-        episodes = podcast.episodes.sorted { ($0.track ?? 0) > ($1.track ?? 0) }
+        episodes = (try? VerodromeKit.shared.repository()?.episodes(of: podcast)) ?? []
     }
 
     private func play(from index: Int? = nil, shuffle: Bool = false) {

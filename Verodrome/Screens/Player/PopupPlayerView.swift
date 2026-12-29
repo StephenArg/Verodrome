@@ -1,5 +1,6 @@
 import SwiftUI
 import AVKit
+import SwiftData
 import UIKit
 import VerodromeKit
 
@@ -10,11 +11,12 @@ struct PopupPlayerView: View {
     @EnvironmentObject private var settings: SettingsStore
     @ObservedObject private var downloadCenter = DownloadCenter.shared
     @ObservedObject private var tintResolver = ArtworkTintResolver.shared
-    /// Not read here, but the quality label depends on it (`currentStreamingQuality`).
+    /// Not read here, but the quality label depends on it (`streamingQuality(forPlayableId:)`).
     @ObservedObject private var networkMonitor = NetworkMonitor.shared
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.playerChrome) private var chrome
+    @Environment(\.modelContext) private var modelContext
     @State private var playerTint: ArtworkTint?
     @State private var currentSong: Song?
     @State private var bottomPanel: BottomPanel?
@@ -82,10 +84,8 @@ struct PopupPlayerView: View {
                             .navigationTitle("Queue")
                     }
                     .presentationDetents([.large])
-                case .addToPlaylist:
-                    if let song = currentSong {
-                        AddToPlaylistSheet(song: song)
-                    }
+                case .addToPlaylist(let song):
+                    AddToPlaylistSheet(song: song)
                 case .equalizer:
                     NavigationStack {
                         EqualizerView()
@@ -313,8 +313,8 @@ struct PopupPlayerView: View {
                 onDismiss: { dismiss() },
                 onHoldSpeedStart: heroHoldSpeedEnabled && !showingLyrics
                     ? { player.beginHoldSpeed($0) } : nil,
-                onHoldSpeedEnd: heroHoldSpeedEnabled && !showingLyrics
-                    ? { player.endHoldSpeed() } : nil,
+                // Always there, so a hold that lyrics or a new song cut short can still end.
+                onHoldSpeedEnd: { player.endHoldSpeed() },
                 onDoubleTap: { handleHeroDoubleTap() },
                 visualizer: settings.visualizer.showsInArtworkSlot
                     ? ArtworkVisualizer(
@@ -341,8 +341,7 @@ struct PopupPlayerView: View {
                     },
                     onHoldSpeedStart: heroHoldSpeedEnabled && showingLyrics
                         ? { player.beginHoldSpeed($0) } : nil,
-                    onHoldSpeedEnd: heroHoldSpeedEnabled && showingLyrics
-                        ? { player.endHoldSpeed() } : nil
+                    onHoldSpeedEnd: { player.endHoldSpeed() }
                 )
                 .offset(y: showingLyrics ? 0 : 28)
                 .opacity(showingLyrics ? 1 : 0)
@@ -505,7 +504,7 @@ struct PopupPlayerView: View {
                 }
             },
             onShare: { presentShareSheet() },
-            onAddToPlaylist: { bottomPanel = .addToPlaylist },
+            onAddToPlaylist: { openPlaylists() },
             onStartRadio: {
                 Task {
                     if let song = currentSong {
@@ -548,7 +547,7 @@ struct PopupPlayerView: View {
     /// library song (radio, for instance).
     private var downloadStatus: DownloadStatus {
         guard let song = currentSong else { return .none }
-        return downloadCenter.status(for: song.remoteId, isDownloaded: song.isDownloadedLocally)
+        return downloadCenter.status(for: song.playableId, isDownloaded: song.isDownloadedLocally)
     }
 
     /// The overflow menu only needs to know *that* a download is running, not how far
@@ -593,7 +592,7 @@ struct PopupPlayerView: View {
 
     private func activeTranscodeQuality(for song: Song) -> AudioTranscodeQuality? {
         // Before anything is loaded, what the settings would ask for.
-        let quality = player.playingQuality ?? settings.currentStreamingQuality
+        let quality = player.playingQuality ?? settings.streamingQuality(forPlayableId: player.currentItem?.playableId)
         let resolved = AudioTranscodeResolver.resolve(quality: quality, contentType: song.contentType)
         return resolved.format != nil ? quality : nil
     }
@@ -739,8 +738,8 @@ struct PopupPlayerView: View {
             .accessibilityLabel("Share")
 
         case .playlist:
-            PlayerPlaylistButton(songId: currentSong?.remoteId, iconSize: size.frame, font: size.font) {
-                bottomPanel = .addToPlaylist
+            PlayerPlaylistButton(songId: currentSong?.playableId, iconSize: size.frame, font: size.font) {
+                openPlaylists()
             }
 
         case .sleepTimer:
@@ -778,7 +777,7 @@ struct PopupPlayerView: View {
                 offColor: .primary,
                 size: CGSize(width: 36, height: 36),
                 onFavorite: { Task { await ActionToast.addFavorite(song: song) } },
-                onOpenPlaylists: { bottomPanel = .addToPlaylist }
+                onOpenPlaylists: { openPlaylists() }
             )
         } else if let song = currentSong {
             Button {
@@ -786,7 +785,7 @@ struct PopupPlayerView: View {
             } label: {
                 FavoriteHeartIcon(
                     isFavorite: song.isFavorite,
-                    itemID: song.remoteId,
+                    itemID: song.playableId,
                     font: .system(size: 24),
                     onColor: themeManager.accentColor,
                     offColor: .primary
@@ -897,13 +896,13 @@ struct PopupPlayerView: View {
         presentNowPlayingShare(item: player.currentItem)
     }
 
+    private func openPlaylists() {
+        guard let currentSong else { return }
+        bottomPanel = .addToPlaylist(currentSong)
+    }
+
     private func resolveCurrentSong() -> Song? {
-        guard let playableId = player.currentItem?.playableId,
-              player.currentItem?.kind == .song,
-              let account = try? VerodromeKit.shared.activeAccount(),
-              let song = try? VerodromeKit.shared.repository()?.resolveSong(remoteId: playableId, account: account)
-        else { return nil }
-        return song
+        player.currentItem.flatMap(QueueSongLibrary.resolveSong)
     }
 
     private func resolveArtistCredits() -> [PlayerArtistCredit] {
@@ -913,52 +912,35 @@ struct PopupPlayerView: View {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, trimmed != "Unknown Artist" else { return [] }
 
-        let names = Self.splitArtistNames(trimmed)
         let primary = currentSong?.artist ?? currentSong?.album?.artist
 
         // Most songs have one linked artist — navigate there even if the
         // display string is a slight variant of the library name.
-        if names.count == 1, let primary {
-            return [PlayerArtistCredit(name: names[0], artistID: primary.compoundRemoteId)]
+        if let primary, !ArtistCreditNames.hasSeveral(trimmed) || LibraryNameMatch.isSame(primary.name, trimmed) {
+            return [PlayerArtistCredit(name: trimmed, artistID: primary.compoundRemoteId)]
         }
 
-        let catalog: [Artist] = {
-            guard let account = try? VerodromeKit.shared.activeAccount(),
-                  let repo = VerodromeKit.shared.repository(),
-                  let artists = try? repo.fetchArtists(account: account)
-            else { return [] }
-            return artists
-        }()
-
-        return names.map { name in
-            let id = Self.matchArtistID(named: name, preferred: primary, catalog: catalog)
-            return PlayerArtistCredit(name: name, artistID: id)
+        let idByName = artistIDsByName(preferring: primary, account: currentSong?.accountKey)
+        return ArtistCreditNames.split(trimmed) { idByName[Self.nameKey($0)] != nil }.map { name in
+            PlayerArtistCredit(name: name, artistID: idByName[Self.nameKey(name)])
         }
     }
 
-    private static func matchArtistID(named name: String, preferred: Artist?, catalog: [Artist]) -> String? {
-        if let preferred,
-           preferred.name.compare(name, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame {
-            return preferred.compoundRemoteId
+    /// Every artist on screen, by name. Where several have one name it is `preferred`, or
+    /// else the one on the song's server.
+    private func artistIDsByName(preferring preferred: Artist?, account: String?) -> [String: String] {
+        let artists = (try? LibraryScope.current.fetch(FetchDescriptor<Artist>(), in: modelContext)) ?? []
+        var ids: [String: String] = [:]
+        for artist in artists {
+            let key = Self.nameKey(artist.name)
+            if ids[key] == nil || artist.accountKey == account { ids[key] = artist.compoundRemoteId }
         }
-        return catalog.first(where: {
-            $0.name.compare(name, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
-        })?.compoundRemoteId
+        if let preferred { ids[Self.nameKey(preferred.name)] = preferred.compoundRemoteId }
+        return ids
     }
 
-    /// Splits common multi-artist credit strings ("A & B", "A feat. B", "A, B", …).
-    private static func splitArtistNames(_ raw: String) -> [String] {
-        let separators = [
-            " feat. ", " feat ", " featuring ", " ft. ", " ft ",
-            " vs. ", " vs ", " x ", " / ", " & ", ", "
-        ]
-        var parts = [raw]
-        for separator in separators {
-            parts = parts.flatMap { $0.components(separatedBy: separator) }
-        }
-        return parts
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
+    private static func nameKey(_ name: String) -> String {
+        name.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
     }
 }
 
@@ -1103,7 +1085,7 @@ private struct PlayerHeader: View, Equatable {
         lhs.headerTitle == rhs.headerTitle
             && lhs.albumId == rhs.albumId
             && lhs.isRadioContext == rhs.isRadioContext
-            && lhs.song?.remoteId == rhs.song?.remoteId
+            && lhs.song?.playableId == rhs.song?.playableId
             && lhs.song?.isFavorite == rhs.song?.isFavorite
             && lhs.downloadStatus == rhs.downloadStatus
             && lhs.showRatingStars == rhs.showRatingStars
@@ -1928,8 +1910,17 @@ private extension View {
 }
 
 private enum BottomPanel: Identifiable {
-    case queue, equalizer, addToPlaylist
-    var id: Int { hashValue }
+    case queue, equalizer
+    /// The song it was opened for, which stays the one being added when the next one starts.
+    case addToPlaylist(Song)
+
+    var id: String {
+        switch self {
+        case .queue: "queue"
+        case .equalizer: "equalizer"
+        case .addToPlaylist(let song): song.playableId
+        }
+    }
 }
 
 /// The playlist membership sheet, as the full player and the mini player present it.

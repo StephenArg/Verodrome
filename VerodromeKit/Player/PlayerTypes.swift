@@ -248,8 +248,9 @@ public struct QueueItem: Sendable, Hashable, Identifiable, Codable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         entryId = try c.decodeIfPresent(UUID.self, forKey: .entryId) ?? UUID()
-        playableId = try c.decode(String.self, forKey: .playableId)
+        let id = try c.decode(String.self, forKey: .playableId)
         kind = try c.decodeIfPresent(PlayableRef.Kind.self, forKey: .kind) ?? .song
+        playableId = kind == .podcastEpisode ? ScopedID.markEpisode(id) : id
         title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
         artistName = try c.decodeIfPresent(String.self, forKey: .artistName)
         albumName = try c.decodeIfPresent(String.self, forKey: .albumName)
@@ -272,12 +273,12 @@ public struct QueueItem: Sendable, Hashable, Identifiable, Codable {
     public static func from(_ radio: Radio) -> QueueItem? {
         guard let raw = radio.streamURL, let url = URL(string: raw) else { return nil }
         return QueueItem(
-            playableId: radio.remoteId,
+            playableId: radio.playableId,
             kind: .radio,
             title: radio.title,
             artistName: "Radio",
             duration: 0,
-            artworkId: radio.artworkToken,
+            artworkId: radio.coverID,
             directStreamURL: url
         )
     }

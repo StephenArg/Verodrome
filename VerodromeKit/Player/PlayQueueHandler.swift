@@ -320,6 +320,27 @@ public final class PlayQueueHandler: ObservableObject {
         return removed
     }
 
+    /// Drops every row that matches, wherever it came from, except the playing one. For rows
+    /// whose library is no longer on screen.
+    public func removeAll(where matches: (QueueItem) -> Bool) {
+        let playing = currentItem
+        let removed = (contextQueue + podcastQueue).filter { matches($0) && $0.entryId != playing?.entryId }
+        guard !removed.isEmpty else { return }
+        let gone = Set(removed.map(\.entryId))
+        contextQueue.removeAll { gone.contains($0.entryId) }
+        podcastQueue.removeAll { gone.contains($0.entryId) }
+        unshuffledContext.removeAll { gone.contains($0.entryId) }
+        let index = playing.flatMap { playing in activeQueue.firstIndex { $0.entryId == playing.entryId } }
+        currentIndex = index ?? min(currentIndex, max(0, activeQueue.count - 1))
+        persist()
+        NotificationCenter.default.post(name: .verodromeQueueChanged, object: removed)
+    }
+
+    /// Writes the whole queue, for a store that has just been pointed at another file.
+    public func persistAll() {
+        persist()
+    }
+
     private static func markUserQueued(_ item: QueueItem) -> QueueItem {
         var copy = item
         copy.isUserQueued = true
@@ -567,73 +588,12 @@ public final class PlayQueueHandler: ObservableObject {
         }
 
         PlayTrace.begin("setShuffle", details: "was=\(shuffleMode) count=\(contextQueue.count)")
-        // Anchor on the playing *position*, not an id lookup — the same song can appear
-        // twice (context + a queued copy), and a wrong firstIndex would pull a different
-        // row to the front while the engine keeps playing the original.
-        let playingAt = currentIndex
-        let playingItem = contextQueue.indices.contains(playingAt) ? contextQueue[playingAt] : nil
-        let playingId = playingItem?.id
-
         if mode == .on {
-            // Turn ON — move the playing track to the front, then shuffle the rest of the
-            // original context. Radio-continuation rows stay pinned at the end in order.
             shuffleMode = .on
-            unshuffledContext = contextQueue
-            let (scope, radioTail) = splitRadioTail(contextQueue)
-            var working = scope
-            let playingInScope = working.indices.contains(playingAt)
-                && playingAt < scope.count
-            let scopePlayingAt = playingInScope
-                ? playingAt
-                : working.firstIndex(where: { $0.entryId == playingItem?.entryId })
-            if let scopePlayingAt, working.indices.contains(scopePlayingAt) {
-                if scopePlayingAt != 0 {
-                    working.swapAt(0, scopePlayingAt)
-                }
-                if working.count > 1 {
-                    var rest = Array(working[1...])
-                    rest.shuffle()
-                    working = [working[0]] + rest
-                }
-                contextQueue = working + radioTail
-                currentIndex = 0
-                PlayTrace.mark("shuffled remainder behind playing track; radio tail pinned")
-            } else if playingItem != nil, playingItem!.isRadioContinuation {
-                // Playing a radio row — shuffle the scope, leave the playhead on that radio row.
-                working.shuffle()
-                contextQueue = working + radioTail
-                currentIndex = working.count + (radioTail.firstIndex(where: { $0.entryId == playingItem!.entryId }) ?? 0)
-                PlayTrace.mark("shuffled scope while playing radio row")
-            } else {
-                working.shuffle()
-                contextQueue = working + radioTail
-                PlayTrace.mark("shuffled all scope (no current item)")
-            }
+            shuffleContext()
         } else {
-            // Turn OFF — restore original order; keep pointing at the same playing track.
-            // Staged via swaps so `currentItem` never resolves to a different song between
-            // the @Published writes (same flash as turning shuffle on).
             shuffleMode = .off
-            let restoredFull = unshuffledContext.isEmpty ? contextQueue : unshuffledContext
-            let (restoredScope, restoredRadio) = splitRadioTail(restoredFull)
-            // Prefer the live radio tail (may have grown via top-up) over the snapshot.
-            let (_, liveRadio) = splitRadioTail(contextQueue)
-            let radioTail = liveRadio.isEmpty ? restoredRadio : liveRadio
-            let restored = restoredScope + radioTail
-            let restoredIndex = playingId.flatMap { id in
-                restored.firstIndex(where: { $0.id == id })
-            } ?? min(playingAt, max(0, restored.count - 1))
-            if restoredIndex == currentIndex || !restored.indices.contains(currentIndex) {
-                contextQueue = restored
-                currentIndex = restoredIndex
-            } else {
-                var staged = restored
-                staged.swapAt(currentIndex, restoredIndex) // playing track sits at currentIndex
-                contextQueue = staged
-                contextQueue.swapAt(currentIndex, restoredIndex)
-                currentIndex = restoredIndex
-            }
-            PlayTrace.mark("restored unshuffled context", details: "index=\(currentIndex)")
+            restoreContextOrder()
         }
 
         queueGeneration += 1
@@ -642,15 +602,88 @@ public final class PlayQueueHandler: ObservableObject {
         PlayTrace.end("setShuffle done", details: "now=\(shuffleMode)")
     }
 
-    /// Splits a contiguous radio-continuation tail from the original context.
-    /// Radio rows are expected at the end; any earlier continuation row stays in scope
-    /// so a malformed queue still has a stable partition.
-    private func splitRadioTail(_ items: [QueueItem]) -> (scope: [QueueItem], radioTail: [QueueItem]) {
-        var split = items.count
-        while split > 0, items[split - 1].isRadioContinuation {
-            split -= 1
+    /// Shuffles the context behind the playing track, which moves to the front. The
+    /// "Added to Queue" run stays next up and radio-continuation rows stay at the end,
+    /// both in the order they were in.
+    private func shuffleContext() {
+        unshuffledContext = contextQueue
+        let playing = currentItem
+        let run = userQueuedRange
+        let queued = Array(contextQueue[run])
+        var rest = contextQueue
+        rest.removeSubrange(run)
+        let radio = rest.filter(\.isRadioContinuation)
+        var scope = rest.filter { !$0.isRadioContinuation }
+
+        var playingAt = 0
+        // Matched on the row, not the song: the same song can sit in the queue twice, and
+        // the wrong one would come to the front while the engine keeps playing the other.
+        if let playing, let index = scope.firstIndex(where: { $0.entryId == playing.entryId }) {
+            scope.remove(at: index)
+            scope.shuffle()
+            scope.insert(playing, at: 0)
+        } else {
+            scope.shuffle()
+            if let playing, let index = radio.firstIndex(where: { $0.entryId == playing.entryId }) {
+                playingAt = scope.count + index
+            }
         }
-        return (Array(items[..<split]), Array(items[split...]))
+        var shuffled = scope + radio
+        if !queued.isEmpty {
+            shuffled.insert(contentsOf: queued, at: min(playingAt + 1, shuffled.count))
+        }
+        contextQueue = shuffled
+        currentIndex = playingAt
+        PlayTrace.mark("shuffled behind the playing track", details: "queued=\(queued.count) radio=\(radio.count)")
+    }
+
+    /// Puts the context back in the order it had before shuffling, still on the same
+    /// track. The "Added to Queue" run goes along with the playing track and stays next up.
+    private func restoreContextOrder() {
+        guard !contextQueue.isEmpty else { return }
+        let playing = currentItem
+        // A queued song that is playing has no place in the context: it follows the row it
+        // was played after, with the rest of the run behind it.
+        var travelling = userQueuedItems
+        var anchor = playing
+        if let playing, playing.isUserQueued {
+            travelling.insert(playing, at: 0)
+            anchor = contextQueue[..<currentIndex].last { !$0.isUserQueued }
+        }
+
+        // Radio rows come from the live queue, which may have been topped up since.
+        let liveRadio = contextQueue.filter(\.isRadioContinuation)
+        let stored = unshuffledContext.isEmpty ? contextQueue : unshuffledContext
+        let travellingIds = Set(travelling.map(\.entryId))
+        var restored = stored.filter { !$0.isRadioContinuation && !travellingIds.contains($0.entryId) }
+        restored += liveRadio.isEmpty ? stored.filter(\.isRadioContinuation) : liveRadio
+
+        // Queues stored by older versions gave the two copies of a row different entry
+        // ids, so those are found by song.
+        func index(of item: QueueItem?) -> Int? {
+            guard let item else { return nil }
+            return restored.firstIndex { $0.entryId == item.entryId }
+                ?? restored.firstIndex { $0.id == item.id }
+        }
+        let anchorIndex = index(of: anchor)
+        if !travelling.isEmpty {
+            restored.insert(contentsOf: travelling, at: anchorIndex.map { $0 + 1 } ?? 0)
+        }
+        let restoredIndex = index(of: playing) ?? min(currentIndex, restored.count - 1)
+
+        if restoredIndex == currentIndex || !restored.indices.contains(currentIndex) {
+            contextQueue = restored
+            currentIndex = restoredIndex
+        } else {
+            // Staged via swaps so `currentItem` doesn't resolve to a different song between
+            // the published writes.
+            var staged = restored
+            staged.swapAt(currentIndex, restoredIndex)
+            contextQueue = staged
+            contextQueue.swapAt(currentIndex, restoredIndex)
+            currentIndex = restoredIndex
+        }
+        PlayTrace.mark("restored unshuffled context", details: "index=\(currentIndex)")
     }
 
     public func windowItems(previous: Int, next: Int) -> [QueueItem] {

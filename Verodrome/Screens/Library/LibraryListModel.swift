@@ -28,6 +28,8 @@ struct LibraryReloadKey: Equatable {
     var randomSeed: Int = 0
     /// Artists list: the role token rows must carry (`|composer|`), nil for everyone.
     var roleFilter: String? = nil
+    /// Whose library is on screen.
+    var accounts: LibraryFilter = LibraryScope.current
 }
 
 /// One fetch pass for a library list.
@@ -129,6 +131,7 @@ final class LibraryListModel<Item: LibraryRow> {
     /// selection until the new rows land. Section headers key off this so they don't
     /// disappear from rows that are still grouped by letter.
     private(set) var appliedSort: LibrarySortOption = .titleAZ
+    private var appliedSearch = ""
     /// Matches the download filter of the rows currently on screen (or being fetched).
     private var appliedDownloadedOnly = false
     /// Matches the hide-explicit filter of the rows currently on screen.
@@ -170,13 +173,15 @@ final class LibraryListModel<Item: LibraryRow> {
         let generation = self.generation
         let seed = sort == .random ? randomSeed : 0
 
-        if !hasRows(for: sort, downloadedOnly: downloadedOnly, hideExplicit: hideExplicit, randomSeed: seed, roleFilter: roleFilter),
+        if !hasRows(for: sort, search: search, downloadedOnly: downloadedOnly, hideExplicit: hideExplicit, randomSeed: seed, roleFilter: roleFilter),
+           search.isEmpty,
            let cached: LibraryListPage<Item> = LibrarySectionCache.shared.page(
             for: cacheKey(for: sort, downloadedOnly: downloadedOnly, hideExplicit: hideExplicit, randomSeed: seed, roleFilter: roleFilter)
            ) {
             sections = cached.sections
             rowCount = cached.count
             appliedSort = sort
+            appliedSearch = search
             appliedDownloadedOnly = downloadedOnly
             appliedHideExplicit = hideExplicit
             appliedRandomSeed = seed
@@ -188,7 +193,7 @@ final class LibraryListModel<Item: LibraryRow> {
         // empty search so the head fetch only needs its section-bucket predicate; a
         // filtered list is small enough that the full pass is already quick.
         // Random skips the head: a capped fetch isn't a prefix of a shuffled list.
-        if !hasRows(for: sort, downloadedOnly: downloadedOnly, hideExplicit: hideExplicit, randomSeed: seed, roleFilter: roleFilter),
+        if !hasRows(for: sort, search: search, downloadedOnly: downloadedOnly, hideExplicit: hideExplicit, randomSeed: seed, roleFilter: roleFilter),
            supportsHeadPage,
            sort.supportsHeadPage,
            search.isEmpty {
@@ -214,10 +219,11 @@ final class LibraryListModel<Item: LibraryRow> {
                 sections = head.sections
                 rowCount = head.count
                 appliedSort = sort
+                appliedSearch = search
                 appliedDownloadedOnly = downloadedOnly
                 appliedHideExplicit = hideExplicit
                 appliedRandomSeed = seed
-            appliedRoleFilter = roleFilter
+                appliedRoleFilter = roleFilter
                 isPartial = true
             }
         }
@@ -238,11 +244,14 @@ final class LibraryListModel<Item: LibraryRow> {
         sections = full.sections
         rowCount = full.count
         appliedSort = sort
+        appliedSearch = search
         appliedDownloadedOnly = downloadedOnly
         appliedHideExplicit = hideExplicit
         appliedRandomSeed = seed
         appliedRoleFilter = roleFilter
         isPartial = false
+        // What is kept is the list itself, not what a search left of it.
+        guard search.isEmpty else { return }
         LibrarySectionCache.shared.store(
             full,
             for: cacheKey(for: sort, downloadedOnly: downloadedOnly, hideExplicit: hideExplicit, randomSeed: seed, roleFilter: roleFilter)
@@ -261,6 +270,7 @@ final class LibraryListModel<Item: LibraryRow> {
 
     private func hasRows(
         for sort: LibrarySortOption,
+        search: String,
         downloadedOnly: Bool,
         hideExplicit: Bool,
         randomSeed: Int,
@@ -268,6 +278,7 @@ final class LibraryListModel<Item: LibraryRow> {
     ) -> Bool {
         !sections.isEmpty
             && appliedSort == sort
+            && appliedSearch == search
             && appliedDownloadedOnly == downloadedOnly
             && appliedHideExplicit == hideExplicit
             && appliedRandomSeed == randomSeed
@@ -288,7 +299,8 @@ final class LibraryListModel<Item: LibraryRow> {
 }
 
 /// Fetches list rows with the search filter pushed into the store instead of
-/// materializing the whole table and filtering it in Swift.
+/// materializing the whole table and filtering it in Swift. Only rows of the accounts on
+/// screen are returned.
 ///
 /// Only predicate shapes proven to translate to SQL may be passed in. An
 /// unsupported one raises an Objective-C exception from CoreData that `try`
@@ -297,7 +309,7 @@ final class LibraryListModel<Item: LibraryRow> {
 /// `optional?.localizedStandardContains(_:) == true` is fine.
 /// `LibraryListFetchTests` covers every shape these screens use.
 enum LibraryFetch {
-    static func rows<Model: PersistentModel>(
+    static func rows<Model: LibraryListed>(
         _ context: ModelContext,
         sortBy: [SortDescriptor<Model>],
         limit: Int?,
@@ -305,7 +317,7 @@ enum LibraryFetch {
     ) throws -> [Model] {
         var descriptor = FetchDescriptor<Model>(predicate: predicate, sortBy: sortBy)
         descriptor.fetchLimit = limit
-        return try context.fetch(descriptor)
+        return try LibraryScope.current.fetch(descriptor, in: context)
     }
 }
 
@@ -343,17 +355,20 @@ enum LibraryCountRepair {
             guard !genres.isEmpty else { return nil }
             guard genres.contains(where: { $0.albumCount == 0 || $0.songCount == 0 }) else { return false }
 
+            // Every account counts its own.
+            func key(_ genre: String, _ account: String?) -> String { "\(account ?? "")::\(genre)" }
             let totals = albumTotals(in: context) { album in
-                let name = album.genreName?.trimmingCharacters(in: .whitespacesAndNewlines)
-                return (name?.isEmpty == false) ? name : nil
+                let name = album.genreName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                return name.isEmpty ? nil : key(name, album.accountKey)
             }
             var changed = false
             for genre in genres {
-                if genre.albumCount == 0, let albums = totals.albums[genre.name], albums > 0 {
+                let key = key(genre.name, genre.accountKey)
+                if genre.albumCount == 0, let albums = totals.albums[key], albums > 0 {
                     genre.albumCount = albums
                     changed = true
                 }
-                if genre.songCount == 0, let songs = totals.songs[genre.name], songs > 0 {
+                if genre.songCount == 0, let songs = totals.songs[key], songs > 0 {
                     genre.songCount = songs
                     changed = true
                 }

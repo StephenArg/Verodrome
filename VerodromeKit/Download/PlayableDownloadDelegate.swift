@@ -1,23 +1,31 @@
 import Foundation
 
+/// Makes the addresses of songs and covers, each on the server its account is on.
 public final class BackendURLProvider: StreamURLProviding, @unchecked Sendable {
-    private let backend: any BackendApi
-    public init(backend: any BackendApi) { self.backend = backend }
+    /// Hands out a signed-in backend for an account, waiting a while if it is still signing in.
+    public typealias Backends = @MainActor (_ accountKey: String?, _ timeout: Duration) async -> (any BackendApi)?
+
+    private let backends: Backends
+    public init(backends: @escaping Backends) { self.backends = backends }
 
     public func streamURL(forPlayableId id: String, maxBitrate: Int?, format: StreamFormat) async throws -> URL {
         PlayTrace.mark("BackendURLProvider.streamURL", details: "id=\(id) bitrate=\(maxBitrate.map(String.init) ?? "nil") format=\(format)")
-        let ref = PlayableRef(id: id, title: id)
+        let (account, remoteId) = ScopedID.split(id)
+        let backend = try await signedIn(account, timeout: .seconds(20))
+        let ref = Self.playable(remoteId)
         let resolved: StreamFormat? = format == .original ? nil : format
         guard let url = backend.generateStreamURL(for: ref, maxBitrate: maxBitrate, format: resolved) else {
             PlayTrace.error("generateStreamURL returned nil", details: id)
             throw BackendError.invalidURL
         }
-        PlayTrace.mark("generateStreamURL OK", details: url.query ?? url.absoluteString)
+        PlayTrace.mark("generateStreamURL OK", details: url.path)
         return url
     }
 
     public func downloadURL(forPlayableId id: String, maxBitrate: Int?, format: StreamFormat) async throws -> URL {
-        let ref = PlayableRef(id: id, title: id)
+        let (account, remoteId) = ScopedID.split(id)
+        let backend = try await signedIn(account, timeout: .seconds(30))
+        let ref = Self.playable(remoteId)
         let resolved: StreamFormat? = format == .original ? nil : format
         guard let url = backend.generateDownloadURL(for: ref, maxBitrate: maxBitrate, format: resolved) else {
             throw BackendError.invalidURL
@@ -31,34 +39,31 @@ public final class BackendURLProvider: StreamURLProviding, @unchecked Sendable {
            let absolute = URL(string: artId) {
             return absolute
         }
-        // Cold launch shows the library before `ensureActiveLibrarySyncer` finishes login.
-        // Panels request covers immediately; without waiting they get a hard miss and never
-        // retry, so the grid stays blank until the user opens an album (which loads later).
-        guard await waitUntilAuthenticated() else {
-            throw BackendError.notAuthenticated
-        }
-        let ref = ArtworkRef(id: artId, kind: kind)
-        guard let url = backend.generateArtworkURL(for: ref, size: size) else {
+        // Cold launch shows the library before the sign-in is done. Panels request covers
+        // immediately; without waiting they get a hard miss and never retry, so the grid
+        // stays blank until the user opens an album (which loads later).
+        let (account, remoteId) = ScopedID.split(artId)
+        let backend = try await signedIn(account, timeout: .seconds(30))
+        guard let url = backend.generateArtworkURL(for: ArtworkRef(id: remoteId, kind: kind), size: size) else {
             throw BackendError.invalidURL
         }
         return url
     }
 
-    /// Suspends until the backend has an authenticated API, or the timeout elapses.
-    private func waitUntilAuthenticated(timeout: Duration = .seconds(30)) async -> Bool {
-        if backend.isAuthenticated { return true }
-        let deadline = ContinuousClock.now + timeout
-        while ContinuousClock.now < deadline {
-            if Task.isCancelled { return false }
-            if backend.isAuthenticated { return true }
-            try? await Task.sleep(for: .milliseconds(50))
-        }
-        return backend.isAuthenticated
+    private static func playable(_ remoteId: String) -> PlayableRef {
+        guard let episode = ScopedID.episodeId(of: remoteId) else { return PlayableRef(id: remoteId, title: remoteId) }
+        return PlayableRef(id: episode, title: episode, kind: .podcastEpisode)
+    }
+
+    private func signedIn(_ account: String?, timeout: Duration) async throws -> any BackendApi {
+        guard let backend = await backends(account, timeout) else { throw BackendError.notAuthenticated }
+        try? await backend.refreshSessionIfNeeded()
+        return backend
     }
 }
 
 public final class FilePlayableCache: PlayableFileCaching, @unchecked Sendable {
-    private let root: URL
+    let root: URL
     private let fm = FileManager.default
     private var meta: [String: Meta] = [:]
     private let metaURL: URL
@@ -75,10 +80,37 @@ public final class FilePlayableCache: PlayableFileCaching, @unchecked Sendable {
         var pinned: Bool
     }
 
+    /// Where downloads and cached audio are kept.
+    ///
+    /// Application Support, because iOS deletes from Caches when storage runs low, and the
+    /// library went on listing those songs as downloaded. Moves the folder older versions
+    /// kept there; if that fails, it stays in use where it is.
+    static func storageRoot(
+        support: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0],
+        caches: URL = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+    ) -> URL {
+        let fm = FileManager.default
+        let root = support.appendingPathComponent("VerodromePlayables", isDirectory: true)
+        let old = caches.appendingPathComponent("VerodromePlayables", isDirectory: true)
+        guard fm.fileExists(atPath: old.path), !fm.fileExists(atPath: root.path) else { return root }
+        do {
+            try fm.createDirectory(at: support, withIntermediateDirectories: true)
+            try fm.moveItem(at: old, to: root)
+            return root
+        } catch {
+            return old
+        }
+    }
+
     public init(root: URL) {
         self.root = root
         self.metaURL = root.appendingPathComponent("cache-meta.json")
         try? fm.createDirectory(at: root, withIntermediateDirectories: true)
+        // All of it can be fetched from the server again.
+        var folder = root
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? folder.setResourceValues(values)
         lock.withLock { loadMetaLocked() }
     }
 
@@ -249,6 +281,16 @@ public final class FilePlayableCache: PlayableFileCaching, @unchecked Sendable {
             }
             saveMetaLocked()
         }
+    }
+
+    /// Every song with a file here, in any quality. Nil when the folder can't be read, which
+    /// says nothing about what is in it.
+    func storedSongIds() -> Set<String>? {
+        let folder = root.appendingPathComponent(PlayableRef.Kind.song.rawValue, isDirectory: true)
+        guard fm.fileExists(atPath: root.path) else { return nil }
+        guard fm.fileExists(atPath: folder.path) else { return [] }
+        guard let names = try? fm.contentsOfDirectory(atPath: folder.path) else { return nil }
+        return Set(names.map(AudioTranscodeQuality.playableId(fromCacheFileName:)))
     }
 
     public func orphanedFiles(olderThan minimumAge: TimeInterval) -> [(id: String, kind: PlayableRef.Kind)] {

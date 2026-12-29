@@ -1,6 +1,18 @@
 import AVFoundation
 import Foundation
 
+/// The part of `AVAudioSession` used here, so tests can see when it is claimed.
+protocol PlaybackAudioSession: AnyObject {
+    func setCategory(
+        _ category: AVAudioSession.Category,
+        mode: AVAudioSession.Mode,
+        options: AVAudioSession.CategoryOptions
+    ) throws
+    func setActive(_ active: Bool, options: AVAudioSession.SetActiveOptions) throws
+}
+
+extension AVAudioSession: PlaybackAudioSession {}
+
 @MainActor
 public final class AudioSessionHandler {
     /// Longest interruption whose end still resumes playback by itself. Covers a call,
@@ -18,13 +30,23 @@ public final class AudioSessionHandler {
     /// paused should come back.
     public var onInterrupt: ((Bool) -> Void)?
 
-    public func activate() {
-        let session = AVAudioSession.sharedInstance()
-        do {
-            try session.setCategory(.playback, mode: .default, options: [])
-            try session.setActive(true)
-        } catch {}
-        observers.append(NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: session, queue: .main) { [weak self] note in
+    private let session: any PlaybackAudioSession
+    /// Whether this app holds the audio right now.
+    private var isActive = false
+
+    public convenience init() {
+        self.init(session: AVAudioSession.sharedInstance())
+    }
+
+    init(session: any PlaybackAudioSession) {
+        self.session = session
+    }
+
+    /// Sets up for playback without claiming the audio, which would stop whatever another
+    /// app is playing just because this one was opened.
+    public func prepare() {
+        try? session.setCategory(.playback, mode: .default, options: [])
+        observers.append(NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: AVAudioSession.sharedInstance(), queue: .main) { [weak self] note in
             guard let info = note.userInfo,
                   let typeValue = info[AVAudioSessionInterruptionTypeKey] as? UInt,
                   let type = AVAudioSession.InterruptionType(rawValue: typeValue) else { return }
@@ -33,6 +55,17 @@ public final class AudioSessionHandler {
                 .flatMap(AVAudioSession.InterruptionReason.init(rawValue:))
             MainActor.assumeIsolated { self?.handleInterruption(type, options: options, reason: reason) }
         })
+    }
+
+    /// Takes the audio over from other apps. Called as playback starts or resumes.
+    public func claimForPlayback() {
+        guard !isActive else { return }
+        do {
+            try session.setActive(true, options: [])
+            isActive = true
+        } catch {
+            log("Couldn't take over the audio: \(error.localizedDescription)")
+        }
     }
 
     /// iOS sends `.shouldResume` whenever the interrupting audio lets go (a Safari video
@@ -50,6 +83,7 @@ public final class AudioSessionHandler {
         now: Date = Date()
     ) {
         if type == .began {
+            isActive = false
             let wasPlaying = isPlaying()
             interruptedPlaybackAt = wasPlaying ? now : nil
             log("Interruption began (playing=\(wasPlaying), reason=\(Self.describe(reason))) — \(wasPlaying ? "will resume if it ends within \(Int(Self.resumeWindow / 60)) min" : "nothing to resume")")
@@ -87,7 +121,8 @@ public final class AudioSessionHandler {
     /// notification cannot bounce back into the player.
     public func deactivate() {
         deactivateObservers()
-        try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
+        isActive = false
+        try? session.setActive(false, options: [.notifyOthersOnDeactivation])
     }
 
     private func log(_ message: String) {

@@ -4,7 +4,10 @@ import Foundation
 /// backend needs.
 public struct ShareSubject: Sendable, Equatable, Identifiable {
     public let resourceType: ShareResourceType
+    /// Ids on the server of `accountKey`.
     public let resourceIds: [String]
+    /// The account the item belongs to. Nil is the active one.
+    public let accountKey: String?
     /// Seeds the description field and titles the composer.
     public let title: String
     public let subtitle: String?
@@ -15,12 +18,14 @@ public struct ShareSubject: Sendable, Equatable, Identifiable {
     public init(
         resourceType: ShareResourceType,
         resourceIds: [String],
+        accountKey: String? = nil,
         title: String,
         subtitle: String? = nil,
         artwork: ArtworkRef? = nil
     ) {
         self.resourceType = resourceType
         self.resourceIds = resourceIds
+        self.accountKey = accountKey
         self.title = title
         self.subtitle = subtitle
         self.artwork = artwork
@@ -37,41 +42,55 @@ public final class ShareActions {
     public static let shared = ShareActions()
 
     private var kit: VerodromeKit { .shared }
-    private var manager: ShareManaging? { kit.backendProxy.sharing }
+    private func session(_ accountKey: String?) -> AccountSession? {
+        guard let accountKey else { return kit.activeSession }
+        return kit.session(forAccount: accountKey)
+    }
 
-    /// Mirrors the backend's own cache so a menu can ask "can I share this?" during a
-    /// view update without waiting on the network.
-    private var lastKnownCapabilities: ShareCapabilities?
+    /// Mirrors the backends' own cache so a menu can ask "can I share this?" during a
+    /// view update without waiting on the network. By account.
+    private var lastKnownCapabilities: [String: ShareCapabilities] = [:]
 
     private init() {}
 
     /// The capabilities already established this session, or nil if nothing has probed
     /// yet. Synchronous so menu construction never blocks.
-    public var knownCapabilities: ShareCapabilities? { lastKnownCapabilities }
+    public func knownCapabilities(ofAccount accountKey: String?) -> ShareCapabilities? {
+        session(accountKey).flatMap { lastKnownCapabilities[$0.accountKey] }
+    }
 
     @discardableResult
-    public func capabilities() async -> ShareCapabilities {
+    public func capabilities(ofAccount accountKey: String? = nil) async -> ShareCapabilities {
         // Deliberately not remembered before sign-in: every share call would fail
         // authentication, and caching that answer would leave the whole session
         // believing the server can't share.
-        guard let manager, kit.backendProxy.isAuthenticated else { return .unsupported }
+        guard let session = session(accountKey), session.isAuthenticated,
+              let manager = session.sharing else { return .unsupported }
 
         let capabilities = await manager.shareCapabilities()
-        lastKnownCapabilities = capabilities
+        lastKnownCapabilities[session.accountKey] = capabilities
         return capabilities
     }
 
     /// Whether an entry point should offer to share this kind of thing at all. Answers
     /// from the cache when there is one and probes otherwise, so the first menu opened in
     /// a session pays for the lookup and the rest don't.
-    public func canShare(_ type: ShareResourceType) async -> Bool {
-        if let lastKnownCapabilities { return lastKnownCapabilities.canShare(type) }
-        return await capabilities().canShare(type)
+    public func canShare(_ type: ShareResourceType, inAccount accountKey: String? = nil) async -> Bool {
+        if let session = session(accountKey), let known = lastKnownCapabilities[session.accountKey] {
+            return known.canShare(type)
+        }
+        return await capabilities(ofAccount: accountKey).canShare(type)
+    }
+
+    private func manager(_ accountKey: String? = nil) throws -> ShareManaging {
+        guard let manager = session(accountKey)?.sharing else {
+            throw BackendApiError.unsupportedOperation("This server does not support sharing")
+        }
+        return manager
     }
 
     public func shares() async throws -> [ShareRef] {
-        guard let manager else { throw BackendApiError.unsupportedOperation("This server does not support sharing") }
-        return try await manager.shares()
+        try await manager().shares()
     }
 
     public func createShare(
@@ -80,8 +99,6 @@ public final class ShareActions {
         expires: Date?,
         isDownloadable: Bool?
     ) async throws -> ShareRef {
-        guard let manager else { throw BackendApiError.unsupportedOperation("This server does not support sharing") }
-
         let draft = ShareDraft(
             resourceType: subject.resourceType,
             resourceIds: subject.resourceIds,
@@ -89,7 +106,7 @@ public final class ShareActions {
             expires: expires,
             isDownloadable: isDownloadable
         )
-        return try await manager.createShare(draft)
+        return try await manager(subject.accountKey).createShare(draft)
     }
 
     public func updateShare(
@@ -98,21 +115,19 @@ public final class ShareActions {
         expires: Date?? = nil,
         isDownloadable: Bool? = nil
     ) async throws {
-        guard let manager else { throw BackendApiError.unsupportedOperation("This server does not support sharing") }
-        try await manager.updateShare(
+        try await manager().updateShare(
             id: id,
             ShareUpdate(description: description, expires: expires, isDownloadable: isDownloadable)
         )
     }
 
     public func deleteShare(id: String) async throws {
-        guard let manager else { throw BackendApiError.unsupportedOperation("This server does not support sharing") }
-        try await manager.deleteShare(id: id)
+        try await manager().deleteShare(id: id)
     }
 
     /// Dropped when the account changes, since capabilities belong to a server and a
     /// user's permissions on it.
     public func reset() {
-        lastKnownCapabilities = nil
+        lastKnownCapabilities = [:]
     }
 }

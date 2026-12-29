@@ -31,12 +31,30 @@ public actor FilePlayerQueueStore: PlayerQueuePersisting {
     public func loadQueue() async -> PersistedPlayerQueue? {
         guard let fileURL = contextFileURL, let data = try? Data(contentsOf: fileURL) else { return nil }
         do {
-            return try JSONDecoder().decode(PersistedPlayerQueue.self, from: data)
+            var queue = try JSONDecoder().decode(PersistedPlayerQueue.self, from: data)
+            queue.context = adopt(queue.context)
+            queue.user = adopt(queue.user)
+            queue.podcast = adopt(queue.podcast)
+            queue.unshuffledContext = adopt(queue.unshuffledContext)
+            return queue
         } catch {
             // A queue that can't be read is not worth keeping around to fail again.
             try? FileManager.default.removeItem(at: fileURL)
             await EventLogger.shared.warning("player", "Discarded unreadable stored queue: \(error.localizedDescription)")
             return nil
+        }
+    }
+
+    /// Queues stored before ids carried their account hold the server's own.
+    private func adopt(_ items: [QueueItem]) -> [QueueItem] {
+        guard let accountKey, accountKey != LibraryScope.mergedQueueKey else { return items }
+        return items.map { item in
+            var item = item
+            item.playableId = ScopedID.adopt(item.playableId, account: accountKey)
+            item.artworkId = item.artworkId.map {
+                ScopedID.isSelfContained(cover: $0) ? $0 : ScopedID.adopt($0, account: accountKey)
+            }
+            return item
         }
     }
 
@@ -57,7 +75,7 @@ public actor FilePlayerQueueStore: PlayerQueuePersisting {
     public func loadUserQueue() async -> [QueueItem] {
         guard let fileURL = userFileURL, let data = try? Data(contentsOf: fileURL) else { return [] }
         do {
-            return try JSONDecoder().decode([QueueItem].self, from: data)
+            return adopt(try JSONDecoder().decode([QueueItem].self, from: data))
         } catch {
             try? FileManager.default.removeItem(at: fileURL)
             await EventLogger.shared.warning("player", "Discarded unreadable Added-to-Queue list: \(error.localizedDescription)")

@@ -203,41 +203,36 @@ public final class LibraryRepository {
         return try context.fetchCount(descriptor) > 0
     }
 
-    /// Albums currently marked favorite (any account). Used for differential home updates.
-    public func fetchAlbums(favoritesOnly: Bool) throws -> [Album] {
-        guard favoritesOnly else {
-            return try context.fetch(FetchDescriptor<Album>(sortBy: [SortDescriptor(\Album.sortTitle)]))
-        }
-        return try fetchFavoriteAlbums(limit: nil)
-    }
-
-    /// Favorite albums only — `limit` keeps Popular warmup off the whole starred catalog.
-    public func fetchFavoriteAlbums(limit: Int?) throws -> [Album] {
+    /// Favorite albums of the accounts in `filter`. `limit` keeps Popular warmup off the
+    /// whole starred catalog.
+    public func fetchFavoriteAlbums(limit: Int? = nil, in filter: LibraryFilter = .everything) throws -> [Album] {
         var descriptor = FetchDescriptor<Album>(
             predicate: #Predicate { $0.isFavorite == true },
             sortBy: [SortDescriptor(\Album.sortTitle)]
         )
         if let limit { descriptor.fetchLimit = max(0, limit) }
-        return try context.fetch(descriptor)
+        return try filter.fetch(descriptor, in: context)
     }
 
-    public func fetchAlbums(newestIndexPositive: Bool) throws -> [Album] {
-        guard newestIndexPositive else { return [] }
-        return try context.fetch(
+    /// The albums the servers of the accounts in `filter` list as newest, newest first.
+    public func fetchNewestAlbums(in filter: LibraryFilter) throws -> [Album] {
+        try filter.fetch(
             FetchDescriptor<Album>(
                 predicate: #Predicate { $0.newestIndex > 0 },
                 sortBy: [SortDescriptor(\Album.newestIndex)]
-            )
+            ),
+            in: context
         )
     }
 
-    public func fetchAlbums(recentIndexPositive: Bool) throws -> [Album] {
-        guard recentIndexPositive else { return [] }
-        return try context.fetch(
+    /// The same for the albums played last.
+    public func fetchRecentAlbums(in filter: LibraryFilter) throws -> [Album] {
+        try filter.fetch(
             FetchDescriptor<Album>(
                 predicate: #Predicate { $0.recentIndex > 0 },
                 sortBy: [SortDescriptor(\Album.recentIndex)]
-            )
+            ),
+            in: context
         )
     }
 
@@ -309,14 +304,15 @@ public final class LibraryRepository {
         }
     }
 
-    /// Favorite songs only — `limit` keeps Popular warmup from loading the song table.
-    public func fetchFavoriteSongs(limit: Int) throws -> [Song] {
+    /// Favorite songs of the accounts in `filter`, by title. `limit` keeps Popular warmup from
+    /// loading the song table.
+    public func fetchFavoriteSongs(limit: Int? = nil, in filter: LibraryFilter = .everything) throws -> [Song] {
         var descriptor = FetchDescriptor<Song>(
             predicate: #Predicate { $0.isFavorite == true },
             sortBy: [SortDescriptor(\Song.sortTitle)]
         )
-        descriptor.fetchLimit = max(0, limit)
-        return try context.fetch(descriptor)
+        if let limit { descriptor.fetchLimit = max(0, limit) }
+        return try filter.fetch(descriptor, in: context)
     }
 
     @discardableResult
@@ -358,6 +354,14 @@ public final class LibraryRepository {
         return try context.fetch(descriptor).first
     }
 
+    /// The song behind an id from the queue, a download or a cache. `accountKey` is only for
+    /// ids from before any account was signed in to. See `ScopedID`.
+    public func song(playableId: String, accountKey: String? = nil) throws -> Song? {
+        let (key, remoteId) = ScopedID.split(playableId)
+        guard let key = key ?? accountKey else { return nil }
+        return try fetchSong(compoundRemoteId: Song.makeCompoundRemoteId(accountKey: key, remoteId: remoteId))
+    }
+
     public func resolveSong(remoteId: String, account: Account) throws -> Song? {
         let compoundRemoteId = Song.makeCompoundRemoteId(account: account, remoteId: remoteId)
         return try fetchSong(compoundRemoteId: compoundRemoteId)
@@ -373,6 +377,14 @@ public final class LibraryRepository {
         let owned = all.filter { $0.account?.persistentModelID == accountID }
         // SortDescriptor can't order a Bool column, so favorites are lifted out here.
         return Playlist.arrangedFavorites(owned.filter(\.isFavorite)) + owned.filter { !$0.isFavorite }
+    }
+
+    /// The playlists of every account in `filter`, in the same order.
+    public func fetchPlaylists(in filter: LibraryFilter) throws -> [Playlist] {
+        let all = try filter.fetch(
+            FetchDescriptor<Playlist>(sortBy: [SortDescriptor(\Playlist.sortName)]), in: context
+        )
+        return Playlist.arrangedFavorites(all.filter(\.isFavorite)) + all.filter { !$0.isFavorite }
     }
 
     /// Pins a playlist to the top of its account's playlist lists, or unpins it. A new
@@ -432,6 +444,15 @@ public final class LibraryRepository {
     public func orderedSongs(of playlist: Playlist) throws -> [Song] {
         _ = try fetchPlaylist(compoundRemoteId: playlist.compoundRemoteId)
         return playlist.items.sorted { $0.order < $1.order }.compactMap(\.song)
+    }
+
+    /// The episodes that can be played, newest first. Fetched, because a context doesn't see
+    /// what a sync wrote to an object it already has.
+    public func episodes(of podcast: Podcast) throws -> [PodcastEpisode] {
+        let id = podcast.compoundRemoteId
+        return try context.fetch(
+            FetchDescriptor<PodcastEpisode>(predicate: #Predicate { $0.podcast?.compoundRemoteId == id })
+        ).newestFirst()
     }
 
     public func replacePlaylistItems(_ playlist: Playlist, with songs: [Song]) throws {

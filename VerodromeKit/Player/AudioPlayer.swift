@@ -11,6 +11,8 @@ public final class AudioPlayer: ObservableObject {
         let itemId: String
         let position: TimeInterval
         let stalledAt: Date
+        /// Cleared by a pause: the user doesn't want music starting by itself any more.
+        var retriesItself = true
     }
 
     private static let maxConsecutiveFailures = 5
@@ -55,6 +57,12 @@ public final class AudioPlayer: ObservableObject {
     /// Bumped on every `playCurrent` so a rapid skip can abandon an in-flight URL
     /// resolve instead of hard-starting a track the user already left.
     private var playLoadID = 0
+    /// The queue row the engine's clock belongs to. Between a skip and the new song's first
+    /// sound the clock is still the last song's, and must not count as a play of the new one.
+    private var clockEntryId: UUID?
+    /// Goes up with every track loaded or parked, so launch and account switches can tell
+    /// whether anything was started while they waited for the server.
+    var loadCount: Int { playLoadID }
 
     public init(queueHandler: PlayQueueHandler, backend: BackendAudioPlayer, settings: @escaping () -> UserSettings) {
         self.queueHandler = queueHandler
@@ -66,7 +74,8 @@ public final class AudioPlayer: ObservableObject {
             Task { @MainActor in self?.handlePlaybackError(error) }
         }
         backend.onProgress = { [weak self] elapsed, duration in
-            guard let self, let item = self.nowPlaying, !item.isLiveStream else { return }
+            guard let self, let item = self.nowPlaying, !item.isLiveStream,
+                  item.entryId == self.clockEntryId, !self.backend.isLoadingTrack else { return }
             self.scrobbleSyncer?.trackProgress(item: item, elapsed: elapsed, duration: duration)
         }
         // Use the *emitted* index, not `queueHandler.currentItem`. `@Published` can
@@ -112,7 +121,16 @@ public final class AudioPlayer: ObservableObject {
         scrobbleSyncer = syncer
     }
 
-    public func playCurrent(startAt: TimeInterval = 0, paused: Bool = false) async {
+    /// - Parameters:
+    ///   - fetchesLyrics: whether a parked track may ask the network for lyrics.
+    ///   - resuming: the same listen going on after a pause or a dropped connection, and not
+    ///     another play of the song.
+    public func playCurrent(
+        startAt: TimeInterval = 0,
+        paused: Bool = false,
+        fetchesLyrics: Bool = true,
+        resuming: Bool = false
+    ) async {
         guard let item = queueHandler.currentItem else {
             PlayTrace.error("playCurrent — no current item")
             return
@@ -120,6 +138,8 @@ public final class AudioPlayer: ObservableObject {
         PlayTrace.mark("AudioPlayer.playCurrent enter", details: "\(item.title) id=\(item.playableId) startAt=\(Int(startAt)) paused=\(paused)")
         playLoadID += 1
         let loadID = playLoadID
+        clockEntryId = nil
+        if !resuming { scrobbleSyncer?.startNewPlay() }
         nowPlaying = item
         lyrics = ""
         lyricsLoaded = false
@@ -138,7 +158,7 @@ public final class AudioPlayer: ObservableObject {
             backend.park(item: item, at: startAt)
             log(.info, "Parked \(item.title) paused at \(Int(startAt))s")
             applyLocalLyricsIfAvailable(for: item)
-            if user.showLyricsWhenAvailable, lyrics.isEmpty {
+            if fetchesLyrics, user.showLyricsWhenAvailable, lyrics.isEmpty {
                 Task { await fetchLyrics(for: item, allowNetwork: true) }
             }
             return
@@ -175,6 +195,7 @@ public final class AudioPlayer: ObservableObject {
                 return
             }
             activePlaybackEpoch = epoch
+            clockEntryId = item.entryId
             consecutivePlayFailures = 0
             stalled = nil
             statusMessage = ""
@@ -316,7 +337,7 @@ public final class AudioPlayer: ObservableObject {
 
     /// Re-attempts the parked track from where it died.
     private func retryStalledPlayback(trigger: String) {
-        guard let stalled, let item = queueHandler.currentItem else { return }
+        guard let stalled, stalled.retriesItself, let item = queueHandler.currentItem else { return }
         guard item.id == stalled.itemId else {
             // The user moved on while we were offline; nothing to restore.
             self.stalled = nil
@@ -338,7 +359,7 @@ public final class AudioPlayer: ObservableObject {
         statusMessage = ""
         PlayTrace.mark("retrying stalled playback", details: trigger)
         log(.info, "Retrying stalled playback (\(trigger))")
-        Task { await playCurrent(startAt: stalled.position) }
+        Task { await playCurrent(startAt: stalled.position, resuming: true) }
     }
 
     private func nextCachedIndex() -> Int? {
@@ -396,7 +417,11 @@ public final class AudioPlayer: ObservableObject {
             Task { await playCurrent() }
             return
         }
-        // End of queue without repeat-all — load the first track, paused.
+        parkAtEndOfQueue()
+    }
+
+    /// End of queue without repeat-all — load the first track, paused.
+    private func parkAtEndOfQueue() {
         guard !queueHandler.activeQueue.isEmpty else {
             backend.stop()
             return
@@ -424,13 +449,23 @@ public final class AudioPlayer: ObservableObject {
         }
         isAdvancing = true
         defer { isAdvancing = false }
+        let started = preloadedNextItemId
         guard let item = queueHandler.advance() else {
-            // Nothing to advance to (e.g. repeat off at end of queue). Let the engine
-            // stop on its own; the `.eof` finish path will handle the final state.
+            // The track it went on to left the queue moments ago, and nothing follows.
+            parkAtEndOfQueue()
+            return
+        }
+        guard item.id == started else {
+            // The queue changed too late for the engine to hear of it, so it is playing
+            // the track that used to be next.
+            PlayTrace.mark("engine advanced to a stale track — playing the right one", details: item.title)
+            Task { await playCurrent() }
             return
         }
         PlayTrace.mark("handleEngineAdvance", details: "\(item.title) id=\(item.playableId)")
         nowPlaying = item
+        clockEntryId = item.entryId
+        scrobbleSyncer?.startNewPlay()
         lyrics = ""
         lyricsLoaded = false
         // The engine consumed the preloaded entry; the following one is preloaded by the
@@ -458,6 +493,14 @@ public final class AudioPlayer: ObservableObject {
             crossfadeSeconds: (user.crossfadeEnabled && !repeatOne) ? user.crossfadeDurationSeconds : 0
         )
         backend.setRepeatOne(repeatOne)
+        if repeatOne {
+            // The engine gave up the next track, so it has to be handed over again later.
+            preloadInvalidationTask?.cancel()
+            preloadedNextItemId = nil
+        } else if backend.isPlaying, upcomingItem?.id != preloadedNextItemId {
+            // Repeat All goes somewhere else from the last track than the queue does.
+            preloadAgain()
+        }
     }
 
     public func play(
@@ -505,12 +548,23 @@ public final class AudioPlayer: ObservableObject {
         reloadCurrent()
     }
 
+    /// Stops the music, and calls off the restart of a track that was waiting for a
+    /// connection. Nothing is playing in that case, but music would have started by itself.
+    public func pause() {
+        if backend.isPlaying {
+            backend.pause()
+        }
+        guard stalled != nil else { return }
+        stalled?.retriesItself = false
+        statusMessage = ""
+    }
+
     private func reloadCurrent() {
         let resumeAt = stalled?.position ?? backend.currentTime
         PlayTrace.mark("reloading current track", details: "at=\(Int(resumeAt))s")
         stalled = nil
         statusMessage = ""
-        Task { await playCurrent(startAt: resumeAt) }
+        Task { await playCurrent(startAt: resumeAt, resuming: true) }
     }
 
     public func playNext() {
@@ -557,10 +611,18 @@ public final class AudioPlayer: ObservableObject {
     /// to the engine until the user presses play. Used once at launch. iOS also launches
     /// the app in the background (app refresh, CarPlay, Siri), so this must stay silent
     /// and leave the audio session alone.
-    public func restoreSession(at position: TimeInterval) async {
+    ///
+    /// `ifUntouchedSince` is the `loadCount` from before a wait. Anything played since then is
+    /// what the user wants to hear, so it is left alone.
+    public func restoreSession(
+        at position: TimeInterval,
+        ifUntouchedSince mark: Int? = nil,
+        fetchesLyrics: Bool = true
+    ) async {
         guard queueHandler.currentItem != nil else { return }
+        if let mark, mark != loadCount { return }
         PlayTrace.mark("restoring last session", details: "at=\(Int(position))s")
-        await playCurrent(startAt: position, paused: true)
+        await playCurrent(startAt: position, paused: true, fetchesLyrics: fetchesLyrics)
     }
 
     /// Drops the queue along with everything the engine was holding for it. Pass
@@ -574,6 +636,7 @@ public final class AudioPlayer: ObservableObject {
         stalled = nil
         statusMessage = ""
         nowPlaying = nil
+        clockEntryId = nil
         lyrics = ""
         lyricsLoaded = false
         queueHandler.clear(forgetStored: forgetStored)
@@ -597,8 +660,7 @@ public final class AudioPlayer: ObservableObject {
     private func applyReplayGain(for item: QueueItem) {
         var gain: Float = 0
         if item.kind == .song, !item.isLiveStream,
-           let account = try? VerodromeKit.shared.activeAccount(),
-           let song = try? VerodromeKit.shared.repository()?.resolveSong(remoteId: item.playableId, account: account) {
+           let song = VerodromeKit.shared.song(playableId: item.playableId) {
             gain = ReplayGainTags.playbackGain(gain: song.replayGainDb, peak: song.replayGainPeak)
         }
         backend.setReplayGain(db: gain)
@@ -613,14 +675,17 @@ public final class AudioPlayer: ObservableObject {
         guard queueHandler.repeatMode != .one else { return }
         guard let next = upcomingItem else { return }
         preloadedNextItemId = next.id
+        let load = playLoadID
         let (bitrate, format) = resolvedStreamParams(for: next)
-        await backend.preloadNext(item: next, maxBitrate: bitrate, format: format)
+        await backend.preloadNext(item: next, maxBitrate: bitrate, format: format) { [weak self] in
+            self?.preloadedNextItemId == next.id && self?.playLoadID == load
+        }
     }
 
     /// Stream URL params for a queue item from the active network quality setting.
     private func resolvedStreamParams(for item: QueueItem) -> (maxBitRate: Int?, format: StreamFormat) {
         // Read published settings directly — same source the Settings UI binds to.
-        let quality = SettingsStore.shared.currentStreamingQuality
+        let quality = SettingsStore.shared.streamingQuality(forPlayableId: item.playableId)
         let contentType = contentType(for: item)
         let resolved = AudioTranscodeResolver.resolve(quality: quality, contentType: contentType)
         PlayTrace.mark(
@@ -631,19 +696,15 @@ public final class AudioPlayer: ObservableObject {
     }
 
     private func contentType(for item: QueueItem) -> String? {
-        guard item.kind == .song,
-              let repository = try? VerodromeKit.shared.repository(),
-              let account = try? VerodromeKit.shared.activeAccount(),
-              let song = try? repository.resolveSong(remoteId: item.playableId, account: account)
-        else { return nil }
-        return song.contentType
+        guard item.kind == .song else { return nil }
+        return VerodromeKit.shared.song(playableId: item.playableId)?.contentType
     }
 
-    /// The track that would play after the current one, as the queue stands right now.
+    /// The track that would play after the current one, as the queue stands right now. Not
+    /// always the row below: Repeat All goes back to the top of the album and skips the radio
+    /// songs behind it.
     private var upcomingItem: QueueItem? {
-        let window = queueHandler.windowItems(previous: 0, next: 1)
-        guard window.count > 1 else { return nil }
-        return window[1]
+        queueHandler.peekAdjacent().next
     }
 
     /// A queue edit can put a different track up next after the engine has already been
@@ -652,6 +713,10 @@ public final class AudioPlayer: ObservableObject {
     private func handleQueueChanged() {
         guard preloadedNextItemId != nil || backend.hasPendingNext else { return }
         guard upcomingItem?.id != preloadedNextItemId else { return }
+        preloadAgain()
+    }
+
+    private func preloadAgain() {
         preloadInvalidationTask?.cancel()
         preloadInvalidationTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 500_000_000)
@@ -702,18 +767,15 @@ public final class AudioPlayer: ObservableObject {
         lyricsFetchItemId = item.playableId
         defer { if lyricsFetchItemId == item.playableId { lyricsFetchItemId = nil } }
 
-        let syncer = allowNetwork
-            ? VerodromeKit.shared.activeLibrarySyncer as? (any LyricsProviding)
-            : nil
         let lrcLibQuery = (allowNetwork && !isEffectivelyOffline && settings().lrcLibLyricsEnabled)
             ? makeLrcLibQuery(for: item)
             : nil
         let text = await LyricsLookup.resolve(
             playableId: item.playableId,
             cache: VerodromeKit.shared.lyricsCache,
-            fetchFromServer: syncer.map { provider in
-                { try await provider.fetchLyrics(playableId: item.playableId) }
-            },
+            fetchFromServer: allowNetwork
+                ? VerodromeKit.shared.lyricsRequest(forPlayableId: item.playableId)
+                : nil,
             fetchFromLrcLib: lrcLibQuery.map { query in
                 { await LrcLibClient.shared.fetchLyrics(query: query) }
             },
@@ -739,10 +801,10 @@ public final class AudioPlayer: ObservableObject {
     private func recheckStoredLyrics(for item: QueueItem) async {
         guard !item.isLiveStream, !isEffectivelyOffline,
               let cache = VerodromeKit.shared.lyricsCache,
-              let provider = VerodromeKit.shared.activeLibrarySyncer as? (any LyricsProviding)
+              let request = VerodromeKit.shared.lyricsRequest(forPlayableId: item.playableId)
         else { return }
         let text = await LyricsLookup.recheck(playableId: item.playableId, cache: cache) {
-            try await provider.fetchLyrics(playableId: item.playableId)
+            try await request()
         }
         guard let text, nowPlaying?.playableId == item.playableId else { return }
         lyrics = text
@@ -781,17 +843,16 @@ public final class AudioPlayer: ObservableObject {
     private func refreshSongUserState(for item: QueueItem) async {
         guard item.kind == .song, !item.isLiveStream else { return }
         guard !isEffectivelyOffline else { return }
-        if let outbox = VerodromeKit.shared.libraryMutationOutbox,
-           await outbox.hasPendingSongMetadata(songId: item.playableId) {
-            return
-        }
-        guard let syncer = VerodromeKit.shared.activeLibrarySyncer else { return }
-        guard let state = try? await syncer.fetchSongUserState(playableId: item.playableId) else { return }
+        let kit = VerodromeKit.shared
+        let (account, remoteId) = ScopedID.split(item.playableId)
+        guard let session = account.map({ kit.session(forAccount: $0) }) ?? kit.activeSession else { return }
+        if await session.mutationOutbox.hasPendingSongMetadata(songId: remoteId) { return }
+        guard let syncer = session.librarySyncer else { return }
+        guard let state = try? await syncer.fetchSongUserState(playableId: remoteId) else { return }
         // The queue may have moved on while getSong was in flight.
         guard nowPlaying?.playableId == item.playableId else { return }
-        guard let repository = VerodromeKit.shared.repository(),
-              let account = try? VerodromeKit.shared.activeAccount(),
-              let song = try? repository.resolveSong(remoteId: item.playableId, account: account)
+        guard let repository = kit.repository(),
+              let song = kit.song(playableId: item.playableId)
         else { return }
 
         var changed = false

@@ -47,54 +47,57 @@ extension CarPlayCatalog {
     // MARK: - Lists
 
     func pushPlaylists() async {
-        await pushIndexed("Playlists") { catalog, account in
+        await pushIndexed("Playlists") { catalog, filter in
             let favorites = await Self.rows { context in
-                let playlists = try context.fetch(
-                    FetchDescriptor<Playlist>(predicate: #Predicate { $0.isFavorite == true })
+                let playlists = try filter.fetch(
+                    FetchDescriptor<Playlist>(predicate: #Predicate { $0.isFavorite == true }), in: context
                 )
-                return Playlist.arrangedFavorites(playlists.filter { $0.account?.persistentModelID == account })
-                    .map(Self.row)
+                return Playlist.arrangedFavorites(playlists).map(Self.row)
             }
             let groups = await Self.groups { context in
-                try context.fetch(FetchDescriptor<Playlist>(sortBy: [SortDescriptor(\.sortName)]))
-                    .filter { $0.account?.persistentModelID == account && !$0.isFavorite }
+                try filter.fetch(FetchDescriptor<Playlist>(sortBy: [SortDescriptor(\.sortName)]), in: context)
+                    .filter { !$0.isFavorite }
                     .map(Self.row)
             }
             return CarPlayIndexedList(
                 title: "Playlists", noun: "playlists", artworkKind: .playlist, favorites: favorites, groups: groups
-            ) { [weak catalog] in catalog?.playPlaylist(compoundRemoteId: $0.id) }
+            ) { [weak catalog] in await catalog?.playPlaylist(compoundRemoteId: $0.id) }
         }
     }
 
     func pushArtists() async {
-        await pushIndexed("Artists") { catalog, account in
+        await pushIndexed("Artists") { catalog, filter in
             let groups = await Self.groups { context in
-                try context.fetch(FetchDescriptor<Artist>(sortBy: [SortDescriptor(\.sortName)]))
-                    .filter { $0.account?.persistentModelID == account }
-                    .map { artist in
-                        CarPlayRow(
+                let artists = try filter.fetch(
+                    FetchDescriptor<Artist>(sortBy: [SortDescriptor(\.sortName)]), in: context
+                )
+                // An artist that two mixed libraries have is one row, which plays both.
+                return filter.groupedByName(artists, name: \.sortName)
+                    .map { namesakes in
+                        let artist = namesakes[0]
+                        return CarPlayRow(
                             id: artist.compoundRemoteId,
                             title: artist.name,
-                            detail: "\(artist.albumCount) albums",
-                            artworkToken: artist.artworkToken,
+                            detail: Self.count(namesakes.reduce(0) { $0 + $1.albumCount }, "albums"),
+                            artworkToken: artist.coverID,
                             sortTitle: artist.sortName.isEmpty ? artist.name : artist.sortName
                         )
                     }
             }
             return CarPlayIndexedList(
                 title: "Artists", noun: "artists", artworkKind: .artist, groups: groups
-            ) { [weak catalog] in catalog?.playArtist(compoundRemoteId: $0.id) }
+            ) { [weak catalog] in await catalog?.playArtist(compoundRemoteId: $0.id) }
         }
     }
 
     func pushAllAlbums() async {
         await AlbumExplicitTrackSync.backfillIfNeeded()
-        await pushIndexed("Albums") { catalog, account in
+        await pushIndexed("Albums") { catalog, filter in
             let groups = await Self.groups { context in
-                try context.fetch(
-                    FetchDescriptor<Album>(sortBy: [SortDescriptor(\.sortTitle), SortDescriptor(\.year, order: .reverse)])
+                try filter.fetch(
+                    FetchDescriptor<Album>(sortBy: [SortDescriptor(\.sortTitle), SortDescriptor(\.year, order: .reverse)]),
+                    in: context
                 )
-                .filter { $0.account?.persistentModelID == account }
                 .map(Self.row)
             }
             return Self.albumList("Albums", groups: groups, catalog: catalog)
@@ -103,8 +106,8 @@ extension CarPlayCatalog {
 
     func pushSongs() async {
         let hidesExplicit = SettingsStore.shared.hideExplicitSongs
-        await pushIndexed("Songs") { catalog, account in
-            let groups = await Self.songGroups(nil, account: account, hidesExplicit: hidesExplicit)
+        await pushIndexed("Songs") { catalog, filter in
+            let groups = await Self.songGroups(nil, in: filter, hidesExplicit: hidesExplicit)
             let songs = groups.flatMap(\.items)
             return CarPlayIndexedList(
                 title: "Songs", noun: "songs", artworkKind: .album, groups: groups
@@ -121,32 +124,38 @@ extension CarPlayCatalog {
     }
 
     func pushFavorites() async {
-        await pushIndexed("Favorites") { catalog, account in
-            let groups = await Self.songGroups(#Predicate { $0.isFavorite == true }, account: account)
+        let hidesExplicit = SettingsStore.shared.hideExplicitSongs
+        await pushIndexed("Favorites") { catalog, filter in
+            let groups = await Self.songGroups(
+                #Predicate { $0.isFavorite == true }, in: filter, hidesExplicit: hidesExplicit
+            )
             return Self.songList("Favorites", groups: groups, catalog: catalog)
         }
     }
 
     func pushDownloads() async {
-        await pushIndexed("Downloads") { catalog, account in
-            let groups = await Self.songGroups(#Predicate { $0.relFilePath != nil }, account: account)
+        await pushIndexed("Downloads") { catalog, filter in
+            let groups = await Self.songGroups(#Predicate { $0.relFilePath != nil }, in: filter)
             return Self.songList("Downloads", groups: groups, catalog: catalog)
         }
     }
 
     func pushGenres() async {
-        await pushIndexed("Genres") { catalog, account in
+        await pushIndexed("Genres") { catalog, filter in
             let groups = await Self.groups { context in
-                try context.fetch(FetchDescriptor<Genre>())
-                    .filter { $0.account?.persistentModelID == account }
-                    .map { genre in
-                        CarPlayRow(
+                let genres = try filter.fetch(FetchDescriptor<Genre>(), in: context)
+                return filter.groupedByName(genres) { $0.name.folding(options: .caseInsensitive, locale: nil) }
+                    .map { namesakes in
+                        let genre = namesakes[0]
+                        let albums = namesakes.reduce(0) { $0 + $1.albumCount }
+                        let songs = namesakes.reduce(0) { $0 + $1.songCount }
+                        return CarPlayRow(
                             id: genre.compoundRemoteId,
                             title: genre.name,
-                            detail: genre.albumCount > 0
-                                ? Self.count(genre.albumCount, "albums")
-                                : genre.songCount > 0 ? Self.count(genre.songCount, "songs") : nil,
-                            artworkToken: genre.artworkToken,
+                            detail: albums > 0
+                                ? Self.count(albums, "albums")
+                                : songs > 0 ? Self.count(songs, "songs") : nil,
+                            artworkToken: genre.coverID,
                             sortTitle: genre.name.folding(
                                 options: [.caseInsensitive, .diacriticInsensitive], locale: .current
                             )
@@ -164,20 +173,25 @@ extension CarPlayCatalog {
     private func pushGenre(named name: String) async {
         await AlbumExplicitTrackSync.backfillIfNeeded()
         let hidesExplicit = SettingsStore.shared.hideExplicitSongs
-        await pushIndexed(name) { catalog, account in
+        await pushIndexed(name) { catalog, filter in
             let albums = await Self.groups { context in
-                try context.fetch(
+                try filter.fetch(
                     FetchDescriptor<Album>(
                         predicate: #Predicate { $0.genreName == name },
                         sortBy: [SortDescriptor(\.sortTitle), SortDescriptor(\.year, order: .reverse)]
-                    )
+                    ),
+                    in: context
                 )
-                .filter { $0.account?.persistentModelID == account }
+                // An album with nothing left to play once its explicit songs are hidden.
+                .filter { album in
+                    !hidesExplicit || !album.hasExplicitTrack || album.songs.isEmpty
+                        || album.songs.listed.contains { !$0.isLyricsExplicit }
+                }
                 .map(Self.row)
             }
             guard albums.isEmpty else { return Self.albumList(name, groups: albums, catalog: catalog) }
             let songs = await Self.songGroups(
-                #Predicate { $0.genreName == name }, account: account, hidesExplicit: hidesExplicit
+                #Predicate { $0.genreName == name }, in: filter, hidesExplicit: hidesExplicit
             )
             return Self.songList(name, groups: songs, origin: .genre(name), catalog: catalog)
         }
@@ -189,7 +203,7 @@ extension CarPlayCatalog {
         catalog: CarPlayCatalog
     ) -> CarPlayIndexedList {
         CarPlayIndexedList(title: title, noun: "albums", artworkKind: .album, groups: groups) { [weak catalog] in
-            catalog?.playAlbum(compoundRemoteId: $0.id)
+            await catalog?.playAlbum(compoundRemoteId: $0.id)
         }
     }
 
@@ -237,12 +251,14 @@ extension CarPlayCatalog {
 
     private nonisolated static func songGroups(
         _ predicate: Predicate<Song>?,
-        account: PersistentIdentifier,
+        in filter: LibraryFilter,
         hidesExplicit: Bool = false
     ) async -> [CarPlayRowGroup] {
         await groups { context in
-            try context.fetch(FetchDescriptor<Song>(predicate: predicate, sortBy: [SortDescriptor(\.sortTitle)]))
-                .filter { $0.account?.persistentModelID == account && !(hidesExplicit && $0.isLyricsExplicit) }
+            try filter.fetch(
+                FetchDescriptor<Song>(predicate: predicate, sortBy: [SortDescriptor(\.sortTitle)]), in: context
+            )
+                .filter { !(hidesExplicit && $0.isLyricsExplicit) }
                 .map { song in
                     CarPlayRow(
                         id: song.compoundRemoteId,
@@ -251,7 +267,7 @@ extension CarPlayCatalog {
                             song.artistName ?? song.artist?.name,
                             isExplicit: song.isLyricsExplicit
                         ),
-                        artworkToken: song.displayArtworkToken,
+                        artworkToken: song.displayCoverID,
                         sortTitle: song.sortTitle.isEmpty ? song.title : song.sortTitle,
                         queueItem: QueueItem.from(song)
                     )
@@ -267,7 +283,7 @@ extension CarPlayCatalog {
                 album.artistName ?? album.artist?.name,
                 isExplicit: album.hasExplicitTrack
             ),
-            artworkToken: album.artworkToken,
+            artworkToken: album.coverID,
             sortTitle: album.sortTitle.isEmpty ? album.title : album.sortTitle
         )
     }
@@ -277,7 +293,7 @@ extension CarPlayCatalog {
             id: playlist.compoundRemoteId,
             title: playlist.name,
             detail: "\(playlist.songCount) songs",
-            artworkToken: playlist.displayArtworkToken,
+            artworkToken: playlist.displayCoverID,
             sortTitle: playlist.sortName.isEmpty ? playlist.name : playlist.sortName
         )
     }
@@ -292,15 +308,15 @@ extension CarPlayCatalog {
     /// Reads a list and opens it, unless another one was picked in the meantime.
     private func pushIndexed(
         _ title: String,
-        load: (CarPlayCatalog, PersistentIdentifier) async -> CarPlayIndexedList
+        load: (CarPlayCatalog, LibraryFilter) async -> CarPlayIndexedList
     ) async {
         listRequest += 1
         let request = listRequest
-        guard let account = catalogAccount()?.persistentModelID else {
+        guard isSignedIn else {
             pushEmpty(title: title)
             return
         }
-        let list = await load(self, account)
+        let list = await load(self, LibraryScope.current)
         guard request == listRequest else { return }
         push(list)
     }

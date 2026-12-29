@@ -101,7 +101,7 @@ final class LibraryRepositoryTests: XCTestCase {
         XCTAssertEqual(limited.count, 2)
         XCTAssertTrue(limited.allSatisfy(\.isFavorite))
 
-        let unbounded = try repo.fetchAlbums(favoritesOnly: true)
+        let unbounded = try repo.fetchFavoriteAlbums()
         XCTAssertEqual(unbounded.count, 6)
     }
 }

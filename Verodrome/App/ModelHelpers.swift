@@ -109,6 +109,14 @@ extension Album {
     var displayArtist: String { artistName ?? artist?.name ?? "Unknown Artist" }
 }
 
+extension Podcast {
+    func rowSubtitle(episodeCount: Int) -> String {
+        let count = episodeCount == 1 ? "1 episode" : "\(episodeCount) episodes"
+        guard let author, !author.isEmpty else { return count }
+        return "\(author) · \(count)"
+    }
+}
+
 /// An artist's songs as a queue: one album after another in the artist screen's album
 /// order, each in disc / track order. Shuffle mixes the whole thing; turning it off
 /// puts the albums back in sequence.
@@ -117,15 +125,17 @@ enum ArtistDiscography {
     /// Newest first — the order the artist screen lists them in. A credit-only artist
     /// (a composer, say) gets the albums their credited tracks appear on.
     static func albums(of artist: Artist) -> [Album] {
-        var source = artist.albums
-        if isCreditOnly(artist) {
-            var seen = Set<String>()
-            source = creditedSongs(of: artist).compactMap(\.album).filter {
-                seen.insert($0.compoundRemoteId).inserted
-            }
-        }
-        return source.sorted {
+        let albums = everywhere(artist).flatMap(ownAlbums(of:))
+        return albums.sorted {
             ($0.year ?? 0, $0.sortTitle) > ($1.year ?? 0, $1.sortTitle)
+        }
+    }
+
+    private static func ownAlbums(of artist: Artist) -> [Album] {
+        guard isCreditOnly(artist) else { return artist.albums }
+        var seen = Set<String>()
+        return creditedSongs(of: artist).compactMap(\.album).filter {
+            seen.insert($0.compoundRemoteId).inserted
         }
     }
 
@@ -140,25 +150,42 @@ enum ArtistDiscography {
         guard let context = artist.modelContext else { return [] }
         let token = "|\(artist.remoteId)|"
         let descriptor = FetchDescriptor<Song>(predicate: #Predicate<Song> { $0.creditsRaw.contains(token) })
-        let accountID = artist.account?.persistentModelID
-        return ((try? context.fetch(descriptor)) ?? []).filter {
-            $0.account?.persistentModelID == accountID
-        }
+        return ((try? context.fetch(descriptor)) ?? []).listed.filter { $0.accountKey == artist.accountKey }
+    }
+
+    /// The artist as every mixed library has them. Only the artist itself while there is one
+    /// library on screen.
+    static func everywhere(_ artist: Artist) -> [Artist] {
+        let filter = LibraryScope.current
+        guard filter.isMixed, let context = artist.modelContext else { return [artist] }
+        let name = artist.sortName
+        let namesakes = (try? filter.fetch(
+            FetchDescriptor<Artist>(predicate: #Predicate<Artist> { $0.sortName == name }),
+            in: context
+        )) ?? []
+        return [artist] + namesakes.filter { $0.compoundRemoteId != artist.compoundRemoteId }
     }
 
     /// Every track on the artist's albums — guest-credited ones included — plus the
     /// artist's songs on other albums. Walks each album's tracks, so call it from a tap
     /// rather than a view body.
     static func songs(of artist: Artist, albums: [Album]) -> [Song] {
+        let artists = everywhere(artist)
         // Their albums hold other people's tracks too; only the credited ones belong.
-        if isCreditOnly(artist) {
-            return ordered(creditedSongs(of: artist), albums: albums)
-        }
+        let creditOnly = artists.filter(isCreditOnly)
+        let creditOnlyAccounts = Set(creditOnly.map(\.accountKey))
+        let ownAlbums = albums.filter { !creditOnlyAccounts.contains($0.accountKey) }
         var seen = Set<String>()
-        let pool = (albums.flatMap(\.songs) + artist.songs).filter {
+        let pool = (ownAlbums.flatMap(\.songs) + artists.flatMap(\.songs) + creditOnly.flatMap(creditedSongs)).listed.filter {
             seen.insert($0.compoundRemoteId).inserted
         }
         return ordered(pool, albums: albums)
+    }
+
+    /// The songs filed under the artist, without walking the albums. A credit-only artist
+    /// has none, so their credited tracks stand in.
+    static func ownSongs(of artist: Artist) -> [Song] {
+        everywhere(artist).flatMap { isCreditOnly($0) ? creditedSongs(of: $0) : $0.songs.listed }
     }
 
     /// Groups `songs` by album in `albums` order. Songs on albums not in that list
@@ -184,7 +211,7 @@ enum ArtistDiscography {
                     rank,
                     isOther ? -(song.year ?? 0) : 0,
                     isOther ? (song.albumTitle ?? "") : "",
-                    song.disc ?? 0,
+                    song.discNumber,
                     song.track ?? 0
                 )
             )
@@ -194,22 +221,28 @@ enum ArtistDiscography {
 
     /// Albums whose tracks haven't all been stored yet.
     static func albumsMissingTracks(_ albums: [Album]) -> [Album] {
-        albums.filter { $0.songs.isEmpty || $0.songs.count < $0.trackCount }
+        albums.filter {
+            let stored = $0.songs.listed.count
+            return stored == 0 || stored < $0.trackCount
+        }
     }
 
     /// Fetches tracks for the artist's albums that aren't fully stored — after syncing
     /// the artist itself when no albums are known yet — so a queue built afterwards
     /// holds the whole discography. Offline, whatever is already local stays as it is.
     static func fetchMissingTracks(for artist: Artist) async {
-        let needsAlbums = artist.albums.isEmpty
-        guard needsAlbums || !albumsMissingTracks(artist.albums).isEmpty,
-              let syncer = try? await VerodromeKit.shared.ensureActiveLibrarySyncer() else { return }
-        if needsAlbums {
-            try? await syncer.sync(artistId: artist.remoteId)
-        }
-        for album in albumsMissingTracks(artist.albums) {
-            guard !Task.isCancelled else { return }
-            try? await syncer.sync(albumId: album.remoteId)
+        for artist in everywhere(artist) {
+            let needsAlbums = artist.albums.isEmpty
+            guard needsAlbums || !albumsMissingTracks(artist.albums).isEmpty,
+                  let syncer = try? await VerodromeKit.shared.ensureLibrarySyncer(forAccount: artist.accountKey)
+            else { continue }
+            if needsAlbums {
+                try? await syncer.sync(artistId: artist.remoteId)
+            }
+            for album in albumsMissingTracks(artist.albums) {
+                guard !Task.isCancelled else { return }
+                try? await syncer.sync(albumId: album.remoteId)
+            }
         }
     }
 }

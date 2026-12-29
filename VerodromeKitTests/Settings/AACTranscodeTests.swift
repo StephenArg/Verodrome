@@ -120,14 +120,14 @@ final class AACTranscodeTests: XCTestCase {
         let support = AACSupport.shared
         support.note(.late, for: support.currentServer)
         XCTAssertEqual(support.usable(.aac_192), .aac_192)
-        XCTAssertEqual(support.usableAtOnce(.aac_192), .mp3_192)
-        XCTAssertEqual(support.usableAtOnce(.original), .original)
+        XCTAssertEqual(support.usableAtOnce(.aac_192, on: support.currentServer), .mp3_192)
+        XCTAssertEqual(support.usableAtOnce(.original, on: support.currentServer), .original)
         support.askAgain(for: .mp3_256)
-        XCTAssertEqual(support.usableAtOnce(.aac_192), .mp3_192, "picking MP3 asks nothing of AAC")
+        XCTAssertEqual(support.usableAtOnce(.aac_192, on: support.currentServer), .mp3_192, "picking MP3 asks nothing of AAC")
         support.askAgain(for: .aac_128)
-        XCTAssertEqual(support.usableAtOnce(.aac_192), .aac_192)
+        XCTAssertEqual(support.usableAtOnce(.aac_192, on: support.currentServer), .aac_192)
         support.note(.refuses, for: support.currentServer)
-        XCTAssertEqual(support.usableAtOnce(.aac_192), .mp3_192)
+        XCTAssertEqual(support.usableAtOnce(.aac_192, on: support.currentServer), .mp3_192)
     }
 
     func testHowLongABusyServerIsWaitedFor() throws {
@@ -366,6 +366,15 @@ final class AACTranscodeTests: XCTestCase {
 
     // MARK: - Copies on the phone
 
+    /// Kept for the whole run: AudioStreaming frees its buffers along with a player, while the
+    /// simulator may still be asking for sound (see `QueueHandoffTests`).
+    private static var retired: [BackendAudioPlayer] = []
+
+    private func retire(_ backend: BackendAudioPlayer) {
+        backend.stop()
+        Self.retired.append(backend)
+    }
+
     private func play(_ quality: AudioTranscodeQuality, having copies: [AudioTranscodeQuality], offline: Bool = false) async throws
         -> (calls: [String], playing: AudioTranscodeQuality?) {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("aac-\(UUID().uuidString)")
@@ -379,7 +388,7 @@ final class AACTranscodeTests: XCTestCase {
         let provider = Provider()
         let backend = BackendAudioPlayer(urlProvider: provider, cache: cache)
         backend.isOfflineMode = offline
-        defer { backend.stop() }
+        defer { retire(backend) }
         try await backend.play(
             item: QueueItem(playableId: "1", title: "One"),
             maxBitrate: quality.maxBitRate,
@@ -420,7 +429,7 @@ final class AACTranscodeTests: XCTestCase {
         let cache = FilePlayableCache(root: root)
         let provider = Provider()
         let backend = BackendAudioPlayer(urlProvider: provider, cache: cache)
-        defer { backend.stop() }
+        defer { retire(backend) }
         try await backend.play(item: QueueItem(playableId: "1", title: "One"), maxBitrate: 256, format: .aac)
         for _ in 0..<300 where cache.fileURL(forPlayableId: "1", kind: .song, quality: .mp3_256) == nil {
             try await Task.sleep(nanoseconds: 10_000_000)
@@ -441,7 +450,7 @@ final class AACTranscodeTests: XCTestCase {
         let cache = FilePlayableCache(root: root)
         let provider = Provider()
         let backend = BackendAudioPlayer(urlProvider: provider, cache: cache)
-        defer { backend.stop() }
+        defer { retire(backend) }
         try await backend.play(item: QueueItem(playableId: "1", title: "One"), maxBitrate: 256, format: .aac)
         XCTAssertEqual(backend.playingQuality, .mp3_256)
         await backend.preloadNext(item: QueueItem(playableId: "2", title: "Two"), maxBitrate: 256, format: .aac)

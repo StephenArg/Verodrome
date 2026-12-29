@@ -91,34 +91,29 @@ struct PlaylistsView: View {
     }
 
     private func syncCatalog() async {
-        do {
-            guard let syncer = try await VerodromeKit.shared.ensureActiveLibrarySyncer(),
-                  let account = try VerodromeKit.shared.activeAccount(),
-                  let storage = VerodromeKit.shared.storage else {
-                catalogVersion += 1
-                return
+        let kit = VerodromeKit.shared
+        for session in kit.visibleSessions {
+            do {
+                guard let syncer = try await kit.ensureLibrarySyncer(forAccount: session.accountKey),
+                      let account = kit.libraryAccount(of: session),
+                      let storage = kit.storage else { continue }
+                let remoteIds = try await syncer.syncPlaylistCatalog()
+                _ = try LibraryPruner.prunePlaylists(
+                    account: account,
+                    keepingRemoteIds: Set(remoteIds),
+                    context: storage.mainContext
+                )
+            } catch {
+                // Keep showing the local catalog when the round trip fails.
             }
-            let remoteIds = try await syncer.syncPlaylistCatalog()
-            _ = try LibraryPruner.prunePlaylists(
-                account: account,
-                keepingRemoteIds: Set(remoteIds),
-                context: storage.mainContext
-            )
-        } catch {
-            // Keep showing the local catalog when the round trip fails.
         }
         catalogVersion += 1
     }
 
     private static func fetchPage(_ request: LibraryFetchRequest) async -> LibraryListPage<LibraryRowSnapshot> {
-        let accountKey = await MainActor.run {
-            AccountStore.shared.activeAccountKey()?.storageKey
-        }
-        guard let accountKey else { return .empty }
+        let labels = AccountLabels.current
         do {
             return try await PersistentStorage.shared.backgroundActor.perform { context in
-                // Account scoping is applied in memory — SwiftData list predicates are
-                // restricted to proven SQL shapes, and playlist counts stay small.
                 // Smart-first reorders after the fetch, so a limited head page of A–Z
                 // names would drop later smart lists. Pull the whole catalog instead —
                 // playlist counts stay modest.
@@ -128,7 +123,7 @@ struct PlaylistsView: View {
                     sortBy: sortDescriptors(for: request.sort),
                     limit: limit,
                     matching: predicate(for: request)
-                ).filter { $0.account?.compoundKey == accountKey }
+                )
                 // A head pass leaves favorites out of its letter bucket (see `predicate`).
                 // They lead every order, so read them whole and put them in front, which
                 // keeps the head a true prefix of the full list.
@@ -138,7 +133,7 @@ struct PlaylistsView: View {
                         sortBy: sortDescriptors(for: request.sort),
                         limit: nil,
                         matching: #Predicate<Playlist> { $0.isFavorite }
-                    ).filter { $0.account?.compoundKey == accountKey }
+                    )
                     playlists = Playlist.arrangedFavorites(favorites) + playlists
                 }
                 // SwiftData's SortDescriptor can't order a Bool column, so smart-first
@@ -154,8 +149,8 @@ struct PlaylistsView: View {
                         id: playlist.compoundRemoteId,
                         sectionKey: (playlist.sortName.isEmpty ? playlist.name : playlist.sortName).sectionInitial,
                         title: playlist.name,
-                        subtitle: "\(playlist.songCount) songs",
-                        artworkToken: playlist.displayArtworkToken,
+                        subtitle: labels.subtitle("\(playlist.songCount) songs", account: playlist.accountKey),
+                        artworkToken: playlist.displayCoverID,
                         symbol: "music.note.house.fill",
                         // Icons rather than words, so what explains a row's place in
                         // the list doesn't crowd its song count.

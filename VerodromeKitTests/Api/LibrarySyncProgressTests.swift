@@ -48,12 +48,12 @@ final class LibrarySyncCoordinatorTests: XCTestCase {
         XCTAssertTrue(coordinator.isSyncing)
         XCTAssertEqual(coordinator.syncProgressText, "Starting…")
 
-        // No library is set up in tests, so the pass fails; the claim must still be released.
+        // Nobody is signed in in tests, so there is nothing to do; the claim must be released.
         let deadline = Date().addingTimeInterval(5)
         while coordinator.isSyncing, Date() < deadline {
             try? await Task.sleep(for: .milliseconds(50))
         }
         XCTAssertFalse(coordinator.isSyncing)
-        XCTAssertNotNil(coordinator.lastError)
+        XCTAssertNil(coordinator.lastError)
     }
 }

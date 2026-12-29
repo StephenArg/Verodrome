@@ -5,7 +5,8 @@ import VerodromeKit
 /// Conforms to `LibraryRow` so `IndexedEntityTableView` can render it.
 struct LibrarySongRowSnapshot: Identifiable, Sendable, Hashable, LibraryRow {
     let id: String
-    let remoteId: String
+    /// `QueueItem.playableId`.
+    let songId: String
     let title: String
     let sortTitle: String
     let sectionKey: String
@@ -19,17 +20,17 @@ struct LibrarySongRowSnapshot: Identifiable, Sendable, Hashable, LibraryRow {
 
     var subtitle: String { "\(artistName) · \(albumTitle)" }
     var symbol: String { "music.note" }
-    var playableId: String? { remoteId }
+    var playableId: String? { songId }
 
     init(song: Song, sort: LibrarySortOption) {
         id = song.compoundRemoteId
-        remoteId = song.remoteId
+        songId = song.playableId
         title = song.title
         sortTitle = song.sortTitle.isEmpty ? song.title : song.sortTitle
         sectionKey = (song.sortTitle.isEmpty ? song.title : song.sortTitle).sectionInitial
         artistName = song.artistName ?? "Unknown Artist"
         albumTitle = song.albumTitle ?? "Unknown Album"
-        artworkToken = song.displayArtworkToken
+        artworkToken = song.displayCoverID
         duration = song.playDuration
         trailingRating = sort == .ratingHighest ? song.rating : nil
         trailingText = trailingRating == nil ? Self.trailingText(for: song, sort: sort) : nil
@@ -52,7 +53,7 @@ struct LibrarySongRowSnapshot: Identifiable, Sendable, Hashable, LibraryRow {
 
     var queueItem: QueueItem {
         QueueItem(
-            playableId: remoteId,
+            playableId: songId,
             kind: .song,
             title: title,
             artistName: artistName,

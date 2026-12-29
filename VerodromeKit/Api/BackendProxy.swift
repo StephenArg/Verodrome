@@ -3,6 +3,8 @@ import Foundation
 /// Auto-detecting facade that tries Subsonic (token), Ampache, and Subsonic legacy auth,
 /// with API key auth ahead of them when the secret is a key.
 public final class BackendProxy: BackendApi, @unchecked Sendable {
+    /// Goes along with a rejected sign-in, to tell whose it was.
+    let id = UUID()
     private let ampache: AmpacheApi
     private let subsonicToken: SubsonicApi
     private let subsonicLegacy: SubsonicApi
@@ -17,14 +19,21 @@ public final class BackendProxy: BackendApi, @unchecked Sendable {
         subsonicToken = SubsonicApi(mode: .token, clientName: clientName)
         subsonicLegacy = SubsonicApi(mode: .legacy, clientName: clientName)
         subsonicApiKey = SubsonicApi(mode: .apiKey, clientName: clientName)
+        nameOwner()
     }
 
-    /// Over a plain session configuration, so tests can stub the Subsonic dialects.
+    /// Over a plain session configuration, so tests can stub the servers.
     init(configuration: URLSessionConfiguration) {
-        ampache = AmpacheApi()
+        ampache = AmpacheApi(configuration: configuration)
         subsonicToken = SubsonicApi(mode: .token, configuration: configuration)
         subsonicLegacy = SubsonicApi(mode: .legacy, configuration: configuration)
         subsonicApiKey = SubsonicApi(mode: .apiKey, configuration: configuration)
+        nameOwner()
+    }
+
+    private func nameOwner() {
+        ampache.owner = id
+        for api in [subsonicToken, subsonicLegacy, subsonicApiKey] { api.owner = id }
     }
 
     public func authenticate(credentials: LoginCredentials) async throws {
@@ -47,21 +56,20 @@ public final class BackendProxy: BackendApi, @unchecked Sendable {
                 }
             }
 
-            let candidates = orderedCandidates(for: credentials.preferredApiType)
-            var lastError: Error?
-
-            for api in candidates {
+            var failures: [(api: BackendApiType, error: Error)] = []
+            for api in orderedCandidates(for: credentials.preferredApiType) {
                 do {
                     let info = try await api.login(credentials: credentials)
                     activeApi = api
                     return info
                 } catch {
-                    lastError = error
+                    failures.append((api.apiType, error))
                 }
             }
 
             activeApi = nil
-            throw lastError ?? BackendApiError.server("Could not detect a compatible music server API.")
+            throw Self.telling(failures, preferred: credentials.preferredApiType)
+                ?? BackendApiError.server("Could not detect a compatible music server API.")
         }
     }
 
@@ -92,6 +100,10 @@ public final class BackendProxy: BackendApi, @unchecked Sendable {
         try await requireActive().ping()
     }
 
+    public func refreshSessionIfNeeded() async throws {
+        try await activeApi?.refreshSessionIfNeeded()
+    }
+
     public var sharing: ShareManaging? { activeApi?.sharing }
 
     public func logout() {
@@ -119,14 +131,32 @@ public final class BackendProxy: BackendApi, @unchecked Sendable {
         }
     }
 
+    /// Which of the failed attempts says what is wrong. The dialects a server doesn't speak all
+    /// fail too, and mean nothing.
+    private static func telling(
+        _ failures: [(api: BackendApiType, error: Error)],
+        preferred: BackendApiType?
+    ) -> Error? {
+        switch preferred {
+        case .ampache:
+            return failures.last { $0.api == .ampache }?.error
+        case .subsonic, .subsonicLegacy:
+            return failures.last { $0.api != .ampache }?.error
+        case .notDetected, nil:
+            return (failures.last { CredentialFailure.matches($0.error) } ?? failures.last)?.error
+        }
+    }
+
+    /// A preference is what the server was last time, or a guess from its address, so the
+    /// others get their turn after it.
     private func orderedCandidates(for preference: BackendApiType?) -> [BackendApi] {
         switch preference {
         case .ampache:
-            return [ampache]
+            return [ampache, subsonicToken, subsonicLegacy]
         case .subsonic:
-            return [subsonicToken, subsonicLegacy]
+            return [subsonicToken, subsonicLegacy, ampache]
         case .subsonicLegacy:
-            return [subsonicLegacy, subsonicToken]
+            return [subsonicLegacy, subsonicToken, ampache]
         case .notDetected, nil:
             return [subsonicToken, ampache, subsonicLegacy]
         }

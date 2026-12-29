@@ -60,9 +60,6 @@ struct RootLaunchView: View {
             }
             refreshLaunchPhase()
         }
-        .onReceive(NotificationCenter.default.publisher(for: .librarySynced)) { _ in
-            settings.isLibrarySynced = true
-        }
         .onReceive(NotificationCenter.default.publisher(for: .verodromeOpenURL)) { note in
             guard let url = note.object as? URL else { return }
             Task { await DeepLinkHandler.handle(url, router: router, player: player) }

@@ -59,24 +59,24 @@ public final class AmpacheLibrarySyncer: LibrarySyncer, @unchecked Sendable {
         try await ingestor.ingest(playlists: playlists)
 
         CommonLibrarySyncer.report(progress, "Fetching podcasts…", stage: .podcasts)
-        do {
+        try await CommonLibrarySyncer.optional {
             let podcasts = try await CommonLibrarySyncer.fetchAllPages { offset, limit in
                 let data = try await self.server.getPodcasts(limit: limit, offset: offset)
                 return try AmpacheParsers.parsePodcasts(data: data)
             }
             try await ingestor.ingest(podcasts: podcasts)
-        } catch {
+        } unsupported: {
             CommonLibrarySyncer.report(progress, "Podcasts not supported by server (skipped).")
         }
 
         CommonLibrarySyncer.report(progress, "Fetching radios…", stage: .radios)
-        do {
+        try await CommonLibrarySyncer.optional {
             let radios = try await CommonLibrarySyncer.fetchAllPages { offset, limit in
                 let data = try await self.server.getRadios(limit: limit, offset: offset)
                 return try AmpacheParsers.parseRadios(data: data)
             }
             try await ingestor.ingest(radios: radios)
-        } catch {
+        } unsupported: {
             CommonLibrarySyncer.report(progress, "Radios not supported by server (skipped).")
         }
     }
@@ -93,14 +93,16 @@ public final class AmpacheLibrarySyncer: LibrarySyncer, @unchecked Sendable {
         var offset = 0
         var ingested = 0
         var total: Int?
+        var listing = SongListing()
 
         while true {
+            try Task.checkCancellation()
             let data = try await server.getSongs(limit: pageSize, offset: offset)
-            if total == nil {
-                total = try? AmpacheParsers.parseTotalCount(data: data)
-            }
+            let pageTotal = try? AmpacheParsers.parseTotalCount(data: data)
+            total = total ?? pageTotal
             let page = try AmpacheParsers.parseSongs(data: data)
             try await ingestor.ingest(songs: page)
+            listing.add(rows: page.map(\.id), songs: page.map(\.id), total: pageTotal)
             ingested += page.count
 
             // Servers that don't return total_count leave the running tally as the only
@@ -116,6 +118,9 @@ public final class AmpacheLibrarySyncer: LibrarySyncer, @unchecked Sendable {
             guard page.count >= pageSize else { break }
             offset += pageSize
         }
+        if listing.isComplete {
+            try await ingestor.removeSongs(except: listing.songs)
+        }
 
         CommonLibrarySyncer.report(progress, "Track backfill complete.", fraction: 1)
     }
@@ -127,6 +132,11 @@ public final class AmpacheLibrarySyncer: LibrarySyncer, @unchecked Sendable {
         let songs = try AmpacheParsers.parseSongs(data: data)
         try await ingestor.ingest(albums: albums)
         try await ingestor.ingest(songs: songs)
+        // Servers cap how many songs an answer holds.
+        if let count = albums.first(where: { $0.id == albumId && $0.songCount != nil })?.songCount,
+           count > 0, songs.count >= count {
+            try await ingestor.removeSongs(ofAlbum: albumId, except: Set(songs.map(\.id)))
+        }
     }
 
     public func fetchSongUserState(playableId: String) async throws -> SongUserState {
@@ -153,14 +163,14 @@ public final class AmpacheLibrarySyncer: LibrarySyncer, @unchecked Sendable {
 
     public func sync(podcastId: String) async throws {
         try CommonLibrarySyncer.requireNetwork(isConnected: isConnected())
-        do {
+        // Server may not implement podcast APIs.
+        try await CommonLibrarySyncer.optional {
             let data = try await server.getPodcast(id: podcastId)
             let podcasts = try AmpacheParsers.parsePodcasts(data: data)
             let episodes = try AmpacheParsers.parsePodcastEpisodes(data: data, podcastId: podcastId)
             try await ingestor.ingest(podcasts: podcasts)
             try await ingestor.ingest(episodes: episodes)
-        } catch {
-            // Server may not implement podcast APIs.
+            try await ingestor.removeEpisodes(ofPodcast: podcastId, except: Set(episodes.map(\.id)))
         }
     }
 
@@ -201,13 +211,17 @@ public final class AmpacheLibrarySyncer: LibrarySyncer, @unchecked Sendable {
 
     public func syncFavoriteAlbums() async throws {
         try CommonLibrarySyncer.requireNetwork(isConnected: isConnected())
-        let albumData = try await server.getFlaggedAlbums(limit: 200, offset: 0)
-        let albums = try AmpacheParsers.parseAlbums(data: albumData)
+        let albums = try await CommonLibrarySyncer.fetchAllPages { offset, limit in
+            let data = try await self.server.getFlaggedAlbums(limit: limit, offset: offset)
+            return try AmpacheParsers.parseAlbums(data: data)
+        }
         try await ingestor.ingest(albums: albums)
         try await ingestor.applyFavoriteAlbums(albums.map(\.id))
 
-        let songData = try await server.getFlaggedSongs(limit: 500, offset: 0)
-        let songs = try AmpacheParsers.parseSongs(data: songData)
+        let songs = try await CommonLibrarySyncer.fetchAllPages { offset, limit in
+            let data = try await self.server.getFlaggedSongs(limit: limit, offset: offset)
+            return try AmpacheParsers.parseSongs(data: data)
+        }
         try await ingestor.ingest(songs: songs)
         try await ingestor.applyFavoriteSongs(songs.map(\.id))
     }
@@ -239,6 +253,8 @@ public final class AmpacheLibrarySyncer: LibrarySyncer, @unchecked Sendable {
     }
 
     public func scrobble(playableId: String, timestamp: Date, duration: TimeInterval?) async throws {
+        // Ampache only takes plays of songs, and would count this for the one of that number.
+        guard ScopedID.episodeId(of: playableId) == nil else { return }
         try await server.scrobble(songId: playableId, timestamp: timestamp, duration: duration)
     }
 
@@ -315,7 +331,8 @@ public final class AmpacheLibrarySyncer: LibrarySyncer, @unchecked Sendable {
 
     public func syncPodcasts() async throws {
         try CommonLibrarySyncer.requireNetwork(isConnected: isConnected())
-        do {
+        // Server may not implement podcast APIs.
+        try await CommonLibrarySyncer.optional {
             let podcasts = try await CommonLibrarySyncer.fetchAllPages { offset, limit in
                 let data = try await self.server.getPodcasts(limit: limit, offset: offset)
                 return try AmpacheParsers.parsePodcasts(data: data)
@@ -326,9 +343,8 @@ public final class AmpacheLibrarySyncer: LibrarySyncer, @unchecked Sendable {
                 let data = try await server.getPodcast(id: podcast.id)
                 let episodes = try AmpacheParsers.parsePodcastEpisodes(data: data, podcastId: podcast.id)
                 try await ingestor.ingest(episodes: episodes)
+                try await ingestor.removeEpisodes(ofPodcast: podcast.id, except: Set(episodes.map(\.id)))
             }
-        } catch {
-            // Server may not implement podcast APIs.
         }
     }
 

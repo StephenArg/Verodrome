@@ -12,6 +12,16 @@ final class DeepLinkRouterTests: XCTestCase {
         XCTAssertEqual(DeepLinkRouter.parse(url), .search(query: "jazz"))
     }
 
+    func testQueriesWithSignsInThemArriveWhole() {
+        for (link, query) in [
+            ("verodrome://play?q=100%25%20Pure", "100% Pure"),
+            ("verodrome://play?q=Rock%20%26%20Roll%20%2B%20More", "Rock & Roll + More"),
+            ("verodrome://play?q=Hello%2520World", "Hello World")
+        ] {
+            XCTAssertEqual(DeepLinkRouter.parse(URL(string: link)!), .play(query: query))
+        }
+    }
+
     func testNavigateLibrary() {
         let url = URL(string: "verodrome://library")!
         XCTAssertEqual(DeepLinkRouter.parse(url), .navigate(destination: "library"))

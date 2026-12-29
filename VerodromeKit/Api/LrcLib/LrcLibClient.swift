@@ -108,6 +108,7 @@ public actor LrcLibClient {
             }
         }
         components?.queryItems = items
+        components?.escapeReservedInQuery()
         return components?.url
     }
 

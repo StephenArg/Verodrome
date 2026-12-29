@@ -4,6 +4,7 @@ import VerodromeKit
 struct RootTabView: View {
     @EnvironmentObject private var settings: SettingsStore
     @EnvironmentObject private var account: AccountStore
+    @EnvironmentObject private var router: AppRouter
     /// Shared with `RootSplitView` through `MainContainerView`, so the open tab is
     /// still open after the layout changes. Only read when this view is created.
     @Binding var section: RootTabItem
@@ -26,6 +27,11 @@ struct RootTabView: View {
             .onChange(of: selection) { _, tab in
                 PerfTrace.event("Tab.select", details: tab.rawValue)
                 section = tab
+            }
+            .onChange(of: router.requestedSection, initial: true) { _, requested in
+                guard let requested else { return }
+                router.requestedSection = nil
+                if selection == requested { RootTabReselect.popToRoot() } else { selection = requested }
             }
     }
 
@@ -81,41 +87,9 @@ struct RootTabView: View {
         }
     }
 
-    @ViewBuilder
     private func tabContent(for tab: RootTabItem) -> some View {
         NavigationStack {
-            switch tab {
-            case .search:
-                SearchView()
-            case .home:
-                HomeView()
-            case .library:
-                LibraryHubView()
-            case .settings:
-                SettingsHostView()
-            case .artists:
-                ArtistsView()
-            case .albums:
-                AlbumsView()
-            case .songs:
-                SongsView()
-            case .genres:
-                GenresView()
-            case .playlists:
-                PlaylistsView()
-            case .podcasts:
-                PodcastsView()
-            case .radios:
-                RadiosView()
-            case .downloads:
-                DownloadsView()
-            case .directories:
-                DirectoriesView()
-            case .favorites:
-                FavoritesView()
-            case .shared:
-                SharedView()
-            }
+            RootSectionView(section: tab)
         }
     }
 
@@ -130,5 +104,45 @@ struct RootTabView: View {
 
     private func title(for tab: RootTabItem) -> String {
         tab == .home ? account.homeTitle : tab.title
+    }
+}
+
+/// The first screen of a section, for the tab bar, the sidebar and a link's sheet.
+struct RootSectionView: View {
+    let section: RootTabItem
+
+    var body: some View {
+        switch section {
+        case .search:
+            SearchView()
+        case .home:
+            HomeView()
+        case .library:
+            LibraryHubView()
+        case .settings:
+            SettingsHostView()
+        case .artists:
+            ArtistsView()
+        case .albums:
+            AlbumsView()
+        case .songs:
+            SongsView()
+        case .genres:
+            GenresView()
+        case .playlists:
+            PlaylistsView()
+        case .podcasts:
+            PodcastsView()
+        case .radios:
+            RadiosView()
+        case .downloads:
+            DownloadsView()
+        case .directories:
+            DirectoriesView()
+        case .favorites:
+            FavoritesView()
+        case .shared:
+            SharedView()
+        }
     }
 }

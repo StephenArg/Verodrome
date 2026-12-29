@@ -58,6 +58,7 @@ public final class DownloadCenter: ObservableObject {
         failedIds.remove(playableId)
         completedIds.remove(playableId)
         pendingIds.remove(playableId)
+        activeDownloads.removeValue(forKey: playableId)
         deferredIds.insert(playableId)
         noteActivityChange()
     }
@@ -79,6 +80,8 @@ public final class DownloadCenter: ObservableObject {
     public func update(playableId: String, progress: Double) {
         // Progress alone must not bump `activityEpoch` — album rings still observe
         // `activeDownloads`, while list badges only care about membership changes.
+        // A last report can arrive after the download was cancelled or put on hold.
+        guard activeDownloads[playableId] != nil else { return }
         activeDownloads[playableId] = min(1, max(0, progress))
     }
 

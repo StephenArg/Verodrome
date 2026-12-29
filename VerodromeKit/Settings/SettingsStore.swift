@@ -99,6 +99,8 @@ public final class SettingsStore: ObservableObject {
     @Published public var enabledHomeSections: [HomeSection] = HomeSection.allCases
     @Published public var enabledRootTabs: [RootTabItem] = RootTabItem.defaultVisible
     @Published public var enabledLibraryCategories: [LibraryCategory] = LibraryCategory.defaultVisible
+    /// With several accounts signed in, their libraries are shown as one.
+    @Published public var mergesAccounts: Bool = false
     /// Library sync progress at the top of Home. Settings always shows the same bar.
     @Published public var showLibrarySyncProgressOnHome: Bool = true
 
@@ -162,6 +164,7 @@ public final class SettingsStore: ObservableObject {
         var enabledHomeSections: [HomeSection]
         var enabledRootTabs: [RootTabItem]
         var enabledLibraryCategories: [LibraryCategory]
+        var mergesAccounts: Bool
         var showLibrarySyncProgressOnHome: Bool
 
         init(
@@ -224,6 +227,7 @@ public final class SettingsStore: ObservableObject {
             enabledHomeSections: [HomeSection],
             enabledRootTabs: [RootTabItem],
             enabledLibraryCategories: [LibraryCategory],
+            mergesAccounts: Bool,
             showLibrarySyncProgressOnHome: Bool
         ) {
             self.themePreference = themePreference
@@ -285,6 +289,7 @@ public final class SettingsStore: ObservableObject {
             self.enabledHomeSections = enabledHomeSections
             self.enabledRootTabs = enabledRootTabs
             self.enabledLibraryCategories = enabledLibraryCategories
+            self.mergesAccounts = mergesAccounts
             self.showLibrarySyncProgressOnHome = showLibrarySyncProgressOnHome
         }
 
@@ -348,6 +353,7 @@ public final class SettingsStore: ObservableObject {
             case enabledHomeSections
             case enabledRootTabs
             case enabledLibraryCategories
+            case mergesAccounts
             case showLibrarySyncProgressOnHome
             case streamFormat // legacy
         }
@@ -437,6 +443,7 @@ public final class SettingsStore: ObservableObject {
                 try c.decodeIfPresent([LibraryCategory].self, forKey: .enabledLibraryCategories)
                     ?? LibraryCategory.defaultVisible
             )
+            mergesAccounts = try c.decodeIfPresent(Bool.self, forKey: .mergesAccounts) ?? false
             showLibrarySyncProgressOnHome = try c.decodeIfPresent(
                 Bool.self,
                 forKey: .showLibrarySyncProgressOnHome
@@ -504,6 +511,7 @@ public final class SettingsStore: ObservableObject {
             try c.encode(enabledHomeSections, forKey: .enabledHomeSections)
             try c.encode(enabledRootTabs, forKey: .enabledRootTabs)
             try c.encode(enabledLibraryCategories, forKey: .enabledLibraryCategories)
+            try c.encode(mergesAccounts, forKey: .mergesAccounts)
             try c.encode(showLibrarySyncProgressOnHome, forKey: .showLibrarySyncProgressOnHome)
         }
     }
@@ -603,6 +611,7 @@ public final class SettingsStore: ObservableObject {
             enabledHomeSections: enabledHomeSections,
             enabledRootTabs: RootTabItem.normalized(enabledRootTabs),
             enabledLibraryCategories: LibraryCategory.normalized(enabledLibraryCategories),
+            mergesAccounts: mergesAccounts,
             showLibrarySyncProgressOnHome: showLibrarySyncProgressOnHome
         )
         save(key: Keys.snapshot, value: snapshot)
@@ -610,6 +619,14 @@ public final class SettingsStore: ObservableObject {
         if offlineModeEnabled != loadUserSettings().isOfflineMode {
             NotificationCenter.default.post(name: .offlineModeChanged, object: nil)
         }
+    }
+
+    /// Switches Offline Mode, keeps it and tells the player and the pending changes.
+    public func setOfflineMode(_ isOn: Bool) {
+        guard isOn != offlineModeEnabled else { return }
+        offlineModeEnabled = isOn
+        save()
+        NotificationCenter.default.post(name: .offlineModeChanged, object: nil)
     }
 
     // MARK: - Typed settings used by Kit internals
@@ -712,9 +729,27 @@ public final class SettingsStore: ObservableObject {
     }
 
     public func saveAccountSettings(_ settings: AccountSettings, for accountKey: AccountInfo.Key) {
+        // Not applied to the running app. `homeSections` and `artworkDownloadSetting` are
+        // choices for the whole app, and copying the account's over them put the Home screen
+        // and Download Artwork back to their defaults after a sign-in.
         save(key: accountSettingsKey(for: accountKey), value: settings)
-        artworkDownloadSetting = settings.artworkDownloadSetting
-        enabledHomeSections = settings.homeSections
+    }
+
+    public func updateAccountSettings(for accountKey: AccountInfo.Key, _ change: (inout AccountSettings) -> Void) {
+        var settings = loadAccountSettings(for: accountKey)
+        change(&settings)
+        saveAccountSettings(settings, for: accountKey)
+    }
+
+    /// Whether a library has been fetched used to be noted once for the whole app, which was
+    /// about the account in use.
+    func adoptAppWideSyncState(for accountKey: AccountInfo.Key) {
+        guard loadAccountSettings(for: accountKey).tracksBackfillVersion == nil else { return }
+        let app = loadAppSettings()
+        updateAccountSettings(for: accountKey) {
+            $0.isLibrarySynced = isLibrarySynced
+            $0.tracksBackfillVersion = app.tracksBackfillVersion
+        }
     }
 
     public func removeAccountSettings(for accountKey: AccountInfo.Key) {
@@ -759,11 +794,7 @@ public final class SettingsStore: ObservableObject {
     }
 
     public func setAvatar(_ avatar: AccountAvatar, for accountKey: AccountInfo.Key) {
-        var settings = loadAccountSettings(for: accountKey)
-        settings.avatarId = avatar.storageId
-        // Not through `saveAccountSettings`, which also applies the saved account's artwork
-        // and Home choices to the running app: wrong when it isn't the active account.
-        save(key: accountSettingsKey(for: accountKey), value: settings)
+        updateAccountSettings(for: accountKey) { $0.avatarId = avatar.storageId }
     }
 
     private func loadSnapshot() {
@@ -827,6 +858,7 @@ public final class SettingsStore: ObservableObject {
             enabledHomeSections = snapshot.enabledHomeSections
             enabledRootTabs = RootTabItem.normalized(snapshot.enabledRootTabs)
             enabledLibraryCategories = LibraryCategory.normalized(snapshot.enabledLibraryCategories)
+            mergesAccounts = snapshot.mergesAccounts
             showLibrarySyncProgressOnHome = snapshot.showLibrarySyncProgressOnHome
             return
         }

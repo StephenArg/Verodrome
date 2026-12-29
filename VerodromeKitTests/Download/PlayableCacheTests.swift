@@ -166,4 +166,58 @@ final class PlayableCacheTests: XCTestCase {
         let reopened = FilePlayableCache(root: root)
         XCTAssertEqual(reopened.cachedPlayableIds(reason: .queuePrefetch).count, count)
     }
+
+    // MARK: - Where the files are kept
+
+    /// iOS clears Caches when storage runs low, so downloads moved out of it.
+    func testDownloadsMoveOutOfCachesOnce() throws {
+        let support = root.appendingPathComponent("Support", isDirectory: true)
+        let caches = root.appendingPathComponent("Caches", isDirectory: true)
+        let old = FilePlayableCache(root: caches.appendingPathComponent("VerodromePlayables", isDirectory: true))
+        _ = try old.storePlayable(id: "kept", kind: .song, from: try makeTempFile(), reason: .userDownload)
+
+        let folder = FilePlayableCache.storageRoot(support: support, caches: caches)
+        XCTAssertEqual(folder.deletingLastPathComponent().lastPathComponent, "Support")
+        let cache = FilePlayableCache(root: folder)
+        XCTAssertNotNil(cache.fileURL(forPlayableId: "kept", kind: .song))
+        XCTAssertTrue(cache.isUserPinned(id: "kept", kind: .song), "what the files are for has to move along")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: old.root.path))
+        XCTAssertEqual(try folder.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+
+        XCTAssertEqual(FilePlayableCache.storageRoot(support: support, caches: caches), folder)
+        XCTAssertNotNil(FilePlayableCache(root: folder).fileURL(forPlayableId: "kept", kind: .song))
+    }
+
+    func testANewInstallStartsOutsideCaches() {
+        let support = root.appendingPathComponent("Support", isDirectory: true)
+        let folder = FilePlayableCache.storageRoot(support: support, caches: root.appendingPathComponent("Caches"))
+        XCTAssertEqual(folder, support.appendingPathComponent("VerodromePlayables", isDirectory: true))
+        XCTAssertEqual(FilePlayableCache(root: folder).storedSongIds(), [])
+    }
+
+    /// Songs iOS had already cleared go back to being wanted, and are downloaded again.
+    @MainActor
+    func testSongsWithoutTheirFileAreNoLongerListedAsDownloaded() throws {
+        let cache = FilePlayableCache(root: root)
+        _ = try cache.storePlayable(id: "here", kind: .song, from: try makeTempFile(), reason: .userDownload, quality: .mp3_320)
+        let storage = PersistentStorage(inMemory: true)
+        defer { withExtendedLifetime(storage) {} }
+        let repository = LibraryRepository(storage: storage)
+        let account = try repository.getOrCreateAccount(
+            info: AccountInfo(serverURL: "https://music.example", username: "vera"), apiType: .subsonic
+        )
+        let restore = ScopedID.override(untagged: account.compoundKey, accounts: [account.compoundKey])
+        defer { restore() }
+        let songs = try ["here", "gone"].map { id in
+            let song = try repository.getOrCreateSong(remoteId: id, title: id, account: account)
+            song.relFilePath = "song/\(id)"
+            song.cacheReason = .userDownload
+            return song
+        }
+
+        LibraryActions.forgetMissingDownloads(from: cache, in: repository)
+
+        XCTAssertEqual(songs.map(\.isDownloadedLocally), [true, false])
+        XCTAssertEqual(songs.map(\.cacheReason), [.userDownload, .userDownload])
+    }
 }

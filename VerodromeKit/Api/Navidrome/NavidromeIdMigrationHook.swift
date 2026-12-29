@@ -26,7 +26,7 @@ public enum NavidromeIdMigrationHook {
         NavidromeIdMapStore(accountKey: accountKey.storageKey).remove()
     }
 
-    /// Run one migration attempt for the currently-active account. Safe to call on
+    /// Run one migration attempt for the account of `session`. Safe to call on
     /// every `ensureActiveLibrarySyncer` invocation — the same-epoch fast path is one
     /// settings read. Returns `true` if a mutating outcome occurred; the caller can
     /// use this to decide whether to force a duplicate resolution pass.
@@ -41,10 +41,11 @@ public enum NavidromeIdMigrationHook {
     @discardableResult
     public static func runIfNeeded(
         kit: VerodromeKit,
+        session: AccountSession,
         syncer: any LibrarySyncer
     ) async -> NavidromeIdMigrationCoordinator.Outcome {
         guard let storage = kit.storage,
-              let accountKey = kit.accountStore.activeAccountKey(),
+              case let accountKey = session.key,
               let account = try? LibraryRepository(storage: storage).fetchAccount(key: accountKey) else {
             return .noop
         }
@@ -52,10 +53,10 @@ public enum NavidromeIdMigrationHook {
         let repository = LibraryRepository(storage: storage)
         let settingsStore = kit.settings
         let mapStore = NavidromeIdMapStore(accountKey: accountKey.storageKey)
-        let outbox = kit.libraryMutationOutbox
+        let outbox = session.mutationOutbox
+        let plays = kit.scrobbleSyncer
         let queueStore = kit.queueStore
-        let playablesRoot = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("VerodromePlayables", isDirectory: true)
+        let playablesRoot = kit.playableCache?.root ?? FilePlayableCache.storageRoot()
         let lyricsRoot = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("VerodromeLyrics", isDirectory: true)
         let artworkRoot = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
@@ -77,7 +78,7 @@ public enum NavidromeIdMigrationHook {
                 var copy = settingsStore.loadAccountSettings(for: accountKey)
                 copy.canonicalIdsVerifiedAtVersion = version
                 settingsStore.saveAccountSettings(copy, for: accountKey)
-                kit.observableSettings.reload(accountKey: accountKey)
+                if session === kit.activeSession { kit.observableSettings.reload(accountKey: accountKey) }
             },
             forceFullResync: {
                 await forceFullResync(kit: kit, accountKey: accountKey)
@@ -97,6 +98,7 @@ public enum NavidromeIdMigrationHook {
                     account: account,
                     mapStore: mapStore,
                     outbox: outbox,
+                    plays: plays,
                     queueStore: queueStore,
                     accountKey: accountKey.storageKey,
                     playablesRoot: playablesRoot,
@@ -111,6 +113,7 @@ public enum NavidromeIdMigrationHook {
                     repository: repository,
                     account: account,
                     outbox: outbox,
+                    plays: plays,
                     queueStore: queueStore,
                     accountKey: accountKey.storageKey,
                     playablesRoot: playablesRoot,
@@ -190,6 +193,7 @@ public enum NavidromeIdMigrationHook {
         account: Account,
         mapStore: NavidromeIdMapStore,
         outbox: LibraryMutationOutbox?,
+        plays: ScrobbleSyncer?,
         queueStore: FilePlayerQueueStore?,
         accountKey: String,
         playablesRoot: URL,
@@ -213,6 +217,7 @@ public enum NavidromeIdMigrationHook {
             repository: repository,
             account: account,
             outbox: outbox,
+            plays: plays,
             queueStore: queueStore,
             accountKey: accountKey,
             playablesRoot: playablesRoot,
@@ -231,6 +236,7 @@ public enum NavidromeIdMigrationHook {
         repository: LibraryRepository,
         account: Account,
         outbox: LibraryMutationOutbox?,
+        plays: ScrobbleSyncer?,
         queueStore: FilePlayerQueueStore?,
         accountKey: String,
         playablesRoot: URL,
@@ -238,9 +244,12 @@ public enum NavidromeIdMigrationHook {
         artworkRoot: URL,
         queueDirectory: URL
     ) async throws -> Int {
+        // Files and queues go by the ids of the app, which carry the account.
+        let localMap = map.forLocalIds(ofAccount: accountKey)
+
         // 1. Filesystem first — see the file header for why.
         _ = try NavidromeIdFileMigrator.apply(
-            map: map,
+            map: localMap,
             playablesRoot: playablesRoot,
             lyricsRoot: lyricsRoot,
             artworkRoot: artworkRoot
@@ -254,12 +263,15 @@ public enum NavidromeIdMigrationHook {
             account: account
         )
 
-        // 3. Aux state — play queue JSON files.
-        _ = try? NavidromeIdAuxMigrator.apply(
-            map: map,
-            queueDirectory: queueDirectory,
-            accountKey: accountKey
-        )
+        // 3. Aux state — play queue JSON files, the shared one of mixed libraries included.
+        for queue in [accountKey, LibraryScope.mergedQueueKey] {
+            _ = try? NavidromeIdAuxMigrator.apply(
+                map: localMap,
+                queueDirectory: queueDirectory,
+                accountKey: queue
+            )
+        }
+        plays?.remapSongIds(map.forwardLookup(kind: .song), account: accountKey)
 
         // 4. Outbox — actor-based, so the remap happens in-process via its public API.
         if let outbox {
@@ -305,9 +317,7 @@ public enum NavidromeIdMigrationHook {
     /// Downloads that no longer match any DB row will be pruned by the existing
     /// cache-management passes.
     private static func forceFullResync(kit: VerodromeKit, accountKey: AccountInfo.Key) async {
-        kit.settings.isLibrarySynced = false
-        kit.settings.save()
-        kit.observableSettings.updateApp {
+        kit.settings.updateAccountSettings(for: accountKey) {
             $0.isLibrarySynced = false
             $0.tracksBackfillVersion = 0
         }

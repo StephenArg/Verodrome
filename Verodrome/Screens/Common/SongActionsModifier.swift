@@ -27,7 +27,7 @@ struct SongActionsModifier: ViewModifier {
     @State private var selectedArtistId: String?
 
     private var downloadStatus: DownloadStatus {
-        downloadCenter.status(for: song.remoteId, isDownloaded: song.isDownloadedLocally)
+        downloadCenter.status(for: song.playableId, isDownloaded: song.isDownloadedLocally)
     }
 
     private var isDownloadWorking: Bool {
@@ -69,12 +69,7 @@ struct SongActionsModifier: ViewModifier {
                 swipeButtons(for: swipeRightAction)
             }
             .sheet(isPresented: $showPlaylistSelector) {
-                PlaylistSelectorView { playlist in
-                    Task {
-                        try? await LibraryActions.shared.addSongs([song], to: playlist)
-                        ActionToast.addedToPlaylist(playlist.name)
-                    }
-                }
+                PlaylistSelectorView(songs: [song])
             }
             .navigationDestination(item: $selectedAlbumId) { AlbumDetailView(albumID: $0) }
             .navigationDestination(item: $selectedArtistId) { ArtistDetailView(artistID: $0) }
@@ -105,7 +100,7 @@ struct SongActionsModifier: ViewModifier {
         // Same availability rule as `ShareMenuButton`: shown unless the server is known
         // not to support sharing songs.
         let shareSubject = ShareSubject.song(song)
-        if ShareActions.shared.knownCapabilities?.canShare(shareSubject.resourceType) ?? true {
+        if ShareActions.shared.knownCapabilities(ofAccount: song.accountKey)?.canShare(.song) ?? true {
             acting.append(UIAction(title: "Share", image: UIImage(systemName: "square.and.arrow.up")) { _ in
                 ShareComposer.present(shareSubject)
             })

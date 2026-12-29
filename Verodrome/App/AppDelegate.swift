@@ -113,10 +113,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         }
     }
 
+    /// Only says what kind of audio this app plays. Activating the session is what silences
+    /// other apps, so that waits until something plays here (`AudioSessionHandler`).
     private func configureAudioSession() {
-        let session = AVAudioSession.sharedInstance()
-        try? session.setCategory(.playback, mode: .default, options: [.allowAirPlay, .allowBluetoothA2DP])
-        try? session.setActive(true)
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [])
     }
 
     /// CarPlay treats the Now Playing source as the app to bring forward on connect.

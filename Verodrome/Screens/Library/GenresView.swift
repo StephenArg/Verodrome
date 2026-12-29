@@ -69,13 +69,16 @@ struct GenresView: View {
                     limit: request.limit,
                     matching: predicate(for: request)
                 )
-                let snapshots = genres.map { genre in
-                    LibraryRowSnapshot(
+                let snapshots = LibraryScope.current.groupedByName(genres, name: \.name).map { genres in
+                    let genre = genres[0]
+                    let albumCount = genres.reduce(0) { $0 + $1.albumCount }
+                    let songCount = genres.reduce(0) { $0 + $1.songCount }
+                    return LibraryRowSnapshot(
                         id: genre.compoundRemoteId,
                         sectionKey: genre.name.sectionInitial,
                         title: genre.name,
-                        subtitle: "\(genre.albumCount) albums · \(genre.songCount) songs",
-                        artworkToken: genre.artworkToken,
+                        subtitle: "\(albumCount) albums · \(songCount) songs",
+                        artworkToken: genres.lazy.compactMap(\.coverID).first,
                         symbol: "guitars.fill"
                     )
                 }

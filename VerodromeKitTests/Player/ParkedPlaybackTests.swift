@@ -101,4 +101,37 @@ final class ParkedPlaybackTests: XCTestCase {
         XCTAssertEqual(provider.requests, 0)
         XCTAssertFalse(player.backend.isPlaying)
     }
+
+    /// At launch the last session is restored again once the sign-in is done. That can take a
+    /// while, and used to stop whatever the user had started by then.
+    func testRestoringLeavesAloneWhatWasStartedMeanwhile() async throws {
+        await player.restoreSession(at: 42)
+        let mark = player.loadCount
+        await player.play(items: [QueueItem(playableId: "3", title: "Three")])
+
+        await player.restoreSession(at: 42, ifUntouchedSince: mark)
+
+        XCTAssertTrue(player.backend.wantsPlayback)
+        XCTAssertEqual(player.nowPlaying?.playableId, "3")
+    }
+
+    func testRestoringAgainKeepsAnUntouchedSession() async throws {
+        await player.restoreSession(at: 42)
+        await player.restoreSession(at: 42, ifUntouchedSince: player.loadCount)
+        XCTAssertFalse(player.backend.wantsPlayback)
+        XCTAssertEqual(player.backend.currentTime, 42, accuracy: 0.01)
+    }
+
+    /// Taking the audio over is what stops other apps, so opening the app must not do it.
+    func testOnlyPlaybackTakesTheAudioOver() async throws {
+        var claims = 0
+        player.backend.onWillStartAudio = { claims += 1 }
+        await player.restoreSession(at: 42)
+        XCTAssertEqual(claims, 0)
+        await player.playCurrent()
+        XCTAssertEqual(claims, 1)
+        player.backend.pause()
+        player.backend.resume()
+        XCTAssertEqual(claims, 2)
+    }
 }

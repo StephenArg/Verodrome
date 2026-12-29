@@ -7,22 +7,43 @@ public actor DownloadManager: DownloadManaging {
     /// Optional override for tests; production looks up the song's `contentType` in the library.
     private let contentTypeProvider: (@Sendable (String, PlayableRef.Kind) async -> String?)?
     private var isOffline: Bool
-    private var pending: [(String, PlayableRef.Kind, CacheReason)] = []
+    private var pending: [Request] = []
     /// Downloads held back until the network policy allows them. Kept apart from
     /// `pending` so a metered connection can't starve the queue: these never reach
     /// `pump()` until `setNetworkPolicy` releases them.
-    private var deferred: [(String, PlayableRef.Kind, CacheReason)] = []
+    private var deferred: [Request] = []
     private var wifiOnly = true
     /// Starts false so Wi‑Fi-only downloads wait until `DownloadNetworkPolicy` has
     /// confirmed an unmetered path. Starting true would race the first cellular
     /// enqueue past the gate before the path monitor answered.
     private var isUnmetered = false
+    /// Transfers that haven't ended, the cancelled ones that are still winding down included.
     private var activeCount = 0
-    /// Transfers running right now, and the reason each is being kept for. The reason can
-    /// change mid-transfer when the user downloads a track a prefetch already started.
-    private var inFlight: [String: CacheReason] = [:]
-    /// Live URL sessions for in-flight transfers so `cancelAll` can tear them down.
-    private var sessions: [String: ProgressDownloadSession] = [:]
+    /// Transfers running right now.
+    private var inFlight: [String: Transfer] = [:]
+
+    private struct Request {
+        let id: String
+        let kind: PlayableRef.Kind
+        /// What the file is kept for. A download asked for while a prefetch of the same track
+        /// is queued or running takes that transfer over by changing this.
+        var reason: CacheReason
+        /// Fetched for the player, which needs it on any connection.
+        var isPrefetch: Bool
+        /// "Download Now": runs on any connection.
+        var isForced = false
+    }
+
+    private struct Transfer {
+        /// Tells this transfer from a later one of the same song, so that one that was
+        /// cancelled can't clear up after its successor.
+        let token = UUID()
+        var request: Request
+        /// Its file is in place, and only covers and lyrics are still being looked up.
+        var isStored = false
+        /// Made with the transfer, so there is something to cancel from the first moment.
+        let session = ProgressDownloadSession()
+    }
 
     public init(
         urlProvider: any StreamURLProviding,
@@ -43,23 +64,53 @@ public actor DownloadManager: DownloadManaging {
         if offline { await cancelAll() }
     }
 
-    /// Sets whether downloads may run right now, and releases anything that was waiting
-    /// on the answer. Queue-window prefetch is never held by this policy.
+    /// Sets whether downloads may run right now: releases what was waiting on the answer, or
+    /// puts queued and running downloads on hold. Queue-window prefetch is never held by
+    /// this policy.
     public func setNetworkPolicy(wifiOnlyAutomatic: Bool, isUnmetered: Bool) async {
         self.wifiOnly = wifiOnlyAutomatic
         self.isUnmetered = isUnmetered
-        guard allowsDownloads, !deferred.isEmpty else { return }
-        let released = deferred
+        if allowsDownloads {
+            await releaseDeferred()
+        } else {
+            await holdDownloads()
+        }
+    }
+
+    private func releaseDeferred() async {
+        guard !deferred.isEmpty else { return }
+        let released = deferred.filter { request in
+            inFlight[request.id] == nil && !pending.contains { $0.id == request.id }
+        }
         deferred.removeAll()
-        for entry in released where !pending.contains(where: { $0.0 == entry.0 }) && inFlight[entry.0] == nil {
-            pending.append(entry)
-            await MainActor.run { DownloadCenter.shared.enqueued(playableId: entry.0) }
+        pending.append(contentsOf: released)
+        await MainActor.run {
+            for request in released { DownloadCenter.shared.enqueued(playableId: request.id) }
         }
         await pump()
     }
 
+    private func holdDownloads() async {
+        let running = inFlight.values.filter { !$0.isStored && isHeld($0.request) }
+        for transfer in running {
+            inFlight[transfer.request.id] = nil
+            transfer.session.cancel()
+        }
+        let held = running.map(\.request) + pending.filter(isHeld)
+        guard !held.isEmpty else { return }
+        pending.removeAll(where: isHeld)
+        deferred.insert(contentsOf: held, at: 0)
+        await MainActor.run {
+            for request in held { DownloadCenter.shared.deferDownload(playableId: request.id) }
+        }
+    }
+
+    private func isHeld(_ request: Request) -> Bool {
+        !allowsDownloads && !request.isForced && !request.isPrefetch
+    }
+
     /// Downloads still waiting on Wi-Fi, for tests and diagnostics.
-    public var deferredIds: [String] { deferred.map(\.0) }
+    public var deferredIds: [String] { deferred.map(\.id) }
 
     private var allowsDownloads: Bool { !wifiOnly || isUnmetered }
 
@@ -96,44 +147,54 @@ public actor DownloadManager: DownloadManaging {
         // than drop the request: an explicit download arriving mid-prefetch would
         // otherwise be swallowed and never recorded as a download at all.
         if let running = inFlight[playableId] {
-            if reason.isUserPinnedReason, !running.isUserPinnedReason {
-                inFlight[playableId] = reason
+            if force { inFlight[playableId]?.request.isForced = true }
+            if reason.isUserPinnedReason, !running.request.reason.isUserPinnedReason {
+                inFlight[playableId]?.request.reason = reason
                 await MainActor.run { DownloadCenter.shared.enqueued(playableId: playableId) }
             }
             return
         }
-        if let index = pending.firstIndex(where: { $0.0 == playableId }) {
-            if reason.isUserPinnedReason, !pending[index].2.isUserPinnedReason {
-                pending[index].2 = reason
+        if let index = pending.firstIndex(where: { $0.id == playableId }) {
+            if force { pending[index].isForced = true }
+            if reason.isUserPinnedReason, !pending[index].reason.isUserPinnedReason {
+                pending[index].reason = reason
                 await MainActor.run { DownloadCenter.shared.enqueued(playableId: playableId) }
             }
             return
         }
-        // Prefetch serves playback already under way — holding it would stall the player.
-        let shouldDefer = !force && reason.isUserPinnedReason && !allowsDownloads
-        if let index = deferred.firstIndex(where: { $0.0 == playableId }) {
-            if shouldDefer { return }
-            deferred.remove(at: index)
-            await MainActor.run { DownloadCenter.shared.clearDeferred(playableId: playableId) }
-        } else if shouldDefer {
-            deferred.append((playableId, kind, reason))
+        var request = Request(
+            id: playableId,
+            kind: kind,
+            reason: reason,
+            isPrefetch: !reason.isUserPinnedReason,
+            isForced: force
+        )
+        let waiting = deferred.firstIndex { $0.id == playableId }
+        if isHeld(request) {
+            guard waiting == nil else { return }
+            deferred.append(request)
             await MainActor.run { DownloadCenter.shared.deferDownload(playableId: playableId) }
             return
         }
-        pending.append((playableId, kind, reason))
+        if let waiting {
+            // The player is about to fetch a song that was waiting for Wi-Fi. That file is
+            // the download, too.
+            let held = deferred.remove(at: waiting)
+            if request.isPrefetch { request.reason = held.reason }
+        }
+        pending.append(request)
         // A user download of a whole album leaves most tracks waiting behind
         // `maxConcurrent`; without this they would show no state at all until they start.
-        if reason.isUserPinnedReason {
+        if request.reason.isUserPinnedReason {
             await MainActor.run { DownloadCenter.shared.enqueued(playableId: playableId) }
         }
         await pump()
     }
 
     public func cancel(playableId: String) async {
-        pending.removeAll { $0.0 == playableId }
-        deferred.removeAll { $0.0 == playableId }
-        inFlight.removeValue(forKey: playableId)
-        sessions.removeValue(forKey: playableId)?.cancel()
+        pending.removeAll { $0.id == playableId }
+        deferred.removeAll { $0.id == playableId }
+        inFlight.removeValue(forKey: playableId)?.session.cancel()
         await MainActor.run {
             DownloadCenter.shared.clearActive(playableId: playableId)
         }
@@ -142,12 +203,10 @@ public actor DownloadManager: DownloadManaging {
     public func cancelAll() async {
         pending.removeAll()
         deferred.removeAll()
+        let running = inFlight.values
         inFlight.removeAll()
-        activeCount = 0
-        let activeSessions = sessions
-        sessions.removeAll()
-        for session in activeSessions.values {
-            session.cancel()
+        for transfer in running {
+            transfer.session.cancel()
         }
         await MainActor.run {
             DownloadCenter.shared.clearAllActive()
@@ -155,7 +214,13 @@ public actor DownloadManager: DownloadManaging {
     }
 
     public func cancelPending(reason: CacheReason, except keep: Set<String>) async {
-        pending.removeAll { $0.2 == reason && !keep.contains($0.0) }
+        pending.removeAll { $0.reason == reason && !keep.contains($0.id) }
+        guard reason == .queuePrefetch else { return }
+        // One the user wants to keep stays, but the player no longer needs it right away.
+        for index in pending.indices where pending[index].isPrefetch && !keep.contains(pending[index].id) {
+            pending[index].isPrefetch = false
+        }
+        if !allowsDownloads { await holdDownloads() }
     }
 
     public func retryFailed() async {
@@ -172,48 +237,58 @@ public actor DownloadManager: DownloadManaging {
 
     private func pump() async {
         while activeCount < maxConcurrent, !pending.isEmpty, !isOffline {
-            let (id, kind, reason) = pending.removeFirst()
+            let transfer = Transfer(request: pending.removeFirst())
             activeCount += 1
-            inFlight[id] = reason
-            Task { await self.downloadOne(id: id, kind: kind, reason: reason) }
+            inFlight[transfer.request.id] = transfer
+            Task { await self.downloadOne(transfer) }
         }
     }
 
-    private func downloadOne(id: String, kind: PlayableRef.Kind, reason requestedReason: CacheReason) async {
+    /// False once the transfer was cancelled or put on hold.
+    private func isRunning(_ transfer: Transfer) -> Bool {
+        inFlight[transfer.request.id]?.token == transfer.token
+    }
+
+    private func downloadOne(_ transfer: Transfer) async {
+        let id = transfer.request.id
+        let kind = transfer.request.kind
+        let isPrefetch = transfer.request.isPrefetch
         defer {
-            activeCount = max(0, activeCount - 1)
-            inFlight.removeValue(forKey: id)
+            activeCount -= 1
+            if isRunning(transfer) { inFlight.removeValue(forKey: id) }
             Task { await self.pump() }
         }
+        guard isRunning(transfer) else { return }
         // `DownloadCenter` is the UI's view of downloads the user asked for. A queue
         // prefetch reported here puts a progress ring on whatever rows happen to be on
         // screen and an entry in the Downloads list's In Progress section.
-        let reportsProgress = requestedReason.isUserPinnedReason
+        let reportsProgress = !isPrefetch
         if reportsProgress {
             await MainActor.run { DownloadCenter.shared.begin(playableId: id) }
         }
         do {
-            let quality = await downloadQuality(for: requestedReason)
+            let quality = await downloadQuality(of: id, isPrefetch: isPrefetch)
             let contentType = await songContentType(for: id, kind: kind)
             let resolved = AudioTranscodeResolver.resolve(quality: quality, contentType: contentType)
-            let session = ProgressDownloadSession()
-            sessions[id] = session
-            defer { sessions[id] = nil }
             let download = try await TranscodeDownload.fetch(
                 id: id,
                 maxBitrate: resolved.maxBitRate,
                 format: resolved.format ?? .original,
                 from: urlProvider,
-                session: session
+                session: transfer.session
             ) { progress in
                 guard reportsProgress else { return }
                 Task { @MainActor in
                     DownloadCenter.shared.update(playableId: id, progress: progress)
                 }
             }
+            guard isRunning(transfer) else {
+                try? FileManager.default.removeItem(at: download.file)
+                return
+            }
             // Re-read the reason: the user may have asked for this track while the
             // prefetch that started it was still transferring.
-            let reason = inFlight[id] ?? requestedReason
+            let reason = inFlight[id]?.request.reason ?? transfer.request.reason
             // Store under the quality that was actually fetched so playback can seek
             // the matching local file without hitting the live stream again.
             let storedQuality = download.quality
@@ -224,16 +299,17 @@ public actor DownloadManager: DownloadManaging {
                 reason: reason,
                 quality: storedQuality
             )
+            inFlight[id]?.isStored = true
             if let localURL = cache.fileURL(forPlayableId: id, kind: kind, quality: storedQuality) {
                 let extracted = EmbeddedTagExtractor.extract(from: localURL)
-                if let artData = extracted.artworkData {
+                // An episode shows its podcast's cover.
+                if kind == .song, let artData = extracted.artworkData {
                     let artId = "embedded-\(id)"
                     if let artManager = await MainActor.run(body: { VerodromeKit.shared.artworkDownloadManager }) {
                         await artManager.storeEmbeddedArtwork(artId: artId, data: artData)
                     }
                     await MainActor.run {
-                        if let account = try? VerodromeKit.shared.activeAccount(),
-                           let song = try? VerodromeKit.shared.repository()?.resolveSong(remoteId: id, account: account) {
+                        if let song = VerodromeKit.shared.song(playableId: id) {
                             if song.artworkToken == nil || song.artworkToken?.isEmpty == true {
                                 song.artworkToken = artId
                             }
@@ -261,22 +337,29 @@ public actor DownloadManager: DownloadManaging {
                 }
             }
         } catch is CancellationError {
-            // Cancelled by offline mode / terminate — leave UI cleared by cancelAll.
+            // Cancelled by the user, offline mode or the Wi-Fi setting, which left the UI
+            // the way it should be.
         } catch {
-            if (inFlight[id] ?? requestedReason).isUserPinnedReason {
+            // Nor is a failure of a cancelled one anything to show.
+            guard isRunning(transfer), let request = inFlight[id]?.request else { return }
+            if request.reason.isUserPinnedReason {
                 await MainActor.run { DownloadCenter.shared.fail(playableId: id) }
             }
         }
     }
 
-    private func downloadQuality(for reason: CacheReason) async -> AudioTranscodeQuality {
+    private func downloadQuality(of id: String, isPrefetch: Bool) async -> AudioTranscodeQuality {
         await MainActor.run {
             let store = SettingsStore.shared
             // Queue prefetch should match what playback will ask for, so seeks hit disk.
-            if reason == .queuePrefetch {
-                return store.currentStreamingQuality
+            if isPrefetch {
+                return store.streamingQuality(forPlayableId: id)
             }
-            return AACSupport.shared.usable(store.downloadTranscodeQuality)
+            if store.onlyComesAsOriginal(id) { return .original }
+            return AACSupport.shared.usable(
+                store.downloadTranscodeQuality,
+                on: AACSupport.shared.server(ofPlayableId: id)
+            )
         }
     }
 
@@ -285,7 +368,7 @@ public actor DownloadManager: DownloadManaging {
         kind: PlayableRef.Kind,
         reason: CacheReason
     ) async -> AudioTranscodeQuality {
-        let quality = await downloadQuality(for: reason)
+        let quality = await downloadQuality(of: id, isPrefetch: reason == .queuePrefetch)
         let contentType = await songContentType(for: id, kind: kind)
         return AudioTranscodeResolver.storageQuality(requested: quality, contentType: contentType)
     }
@@ -295,13 +378,7 @@ public actor DownloadManager: DownloadManaging {
             return await contentTypeProvider(id, kind)
         }
         guard kind == .song else { return nil }
-        return await MainActor.run {
-            guard let repository = VerodromeKit.shared.repository(),
-                  let account = try? VerodromeKit.shared.activeAccount(),
-                  let song = try? repository.resolveSong(remoteId: id, account: account)
-            else { return nil }
-            return song.contentType
-        }
+        return await MainActor.run { VerodromeKit.shared.song(playableId: id)?.contentType }
     }
 
     /// Best-effort lyrics sidecar for a song on disk (prefetch or pinned). Failures never fail the download.
@@ -315,14 +392,10 @@ public actor DownloadManager: DownloadManaging {
             return
         }
 
-        let syncer = await MainActor.run {
-            VerodromeKit.shared.activeLibrarySyncer as? (any LyricsProviding)
-        }
+        let request = await MainActor.run { VerodromeKit.shared.lyricsRequest(forPlayableId: id) }
         let lrcLibQuery = await MainActor.run { () -> LrcLibClient.Query? in
             guard SettingsStore.shared.loadUserSettings().lrcLibLyricsEnabled,
-                  let repository = VerodromeKit.shared.repository(),
-                  let account = try? VerodromeKit.shared.activeAccount(),
-                  let song = try? repository.resolveSong(remoteId: id, account: account)
+                  let song = VerodromeKit.shared.song(playableId: id)
             else { return nil }
             let title = song.title.trimmingCharacters(in: .whitespacesAndNewlines)
             let artist = song.artistName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -337,9 +410,7 @@ public actor DownloadManager: DownloadManaging {
         let text = await LyricsLookup.resolve(
             playableId: id,
             cache: lyricsCache,
-            fetchFromServer: syncer.map { provider in
-                { try await provider.fetchLyrics(playableId: id) }
-            },
+            fetchFromServer: request,
             fetchFromLrcLib: lrcLibQuery.map { query in
                 { await LrcLibClient.shared.fetchLyrics(query: query) }
             },
@@ -372,8 +443,7 @@ public actor DownloadManager: DownloadManaging {
         let size = Int64((try? fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
         await MainActor.run {
             guard let repository = VerodromeKit.shared.repository(),
-                  let account = try? VerodromeKit.shared.activeAccount(),
-                  let song = try? repository.resolveSong(remoteId: id, account: account)
+                  let song = VerodromeKit.shared.song(playableId: id)
             else { return }
             song.relFilePath = relPath
             song.size = song.size ?? size

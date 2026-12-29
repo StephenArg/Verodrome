@@ -1,6 +1,6 @@
 import Foundation
 
-/// Sidecar lyrics files next to the other Caches roots (`VerodromePlayables`, `VerodromeArtwork`).
+/// Sidecar lyrics files in Caches, next to `VerodromeArtwork`.
 ///
 /// One UTF-8 `.lrc` file per playable id. Empty text is never written — a miss stays a miss so a
 /// later server update can still land. Files are excluded from backup.

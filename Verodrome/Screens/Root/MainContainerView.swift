@@ -30,6 +30,16 @@ struct MainContainerView: View {
             }
         }
         .background(PopupPlayerPresentation())
+        .sheet(item: $router.sectionInSheet) { section in
+            NavigationStack {
+                RootSectionView(section: section)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Done") { router.sectionInSheet = nil }
+                        }
+                    }
+            }
+        }
         .onChange(of: horizontalSizeClass) { _, _ in
             Self.refreshSupportedOrientations()
         }

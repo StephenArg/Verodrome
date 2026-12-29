@@ -31,6 +31,8 @@ public final class RemoteQueueSync: ObservableObject {
         var position: TimeInterval
         var isPlaying: Bool
         var contextGeneration: Int
+        /// The account whose server keeps the queue. It only knows its own songs.
+        var accountKey: String?
     }
 
     struct Environment {
@@ -261,11 +263,14 @@ public final class RemoteQueueSync: ObservableObject {
     /// The part of the queue a server can hold: library songs. Nil while something else is
     /// playing, such as a radio station, so the last real queue stays where it is.
     static func snapshot(of local: LocalQueue) -> PlayQueueSnapshot? {
-        func isStorable(_ item: QueueItem) -> Bool { item.kind == .song && !item.isLiveStream }
+        func isStorable(_ item: QueueItem) -> Bool {
+            guard item.kind == .song, !item.isLiveStream else { return false }
+            return local.accountKey == nil || ScopedID.accountKey(of: item.playableId) == local.accountKey
+        }
         guard local.items.indices.contains(local.currentIndex),
               isStorable(local.items[local.currentIndex]) else { return nil }
         return PlayQueueSnapshot(
-            songIds: local.items.filter(isStorable).map(\.playableId),
+            songIds: local.items.filter(isStorable).map { ScopedID.remoteId(of: $0.playableId) },
             currentIndex: local.items[..<local.currentIndex].filter(isStorable).count,
             positionMs: Int((max(0, local.position) * 1000).rounded())
         ).windowed(limit: maximumSongs, behind: playedSongsKept)
@@ -347,7 +352,12 @@ public final class RemoteQueueSync: ObservableObject {
         let duration = offer.song.duration ?? 0
         // The other device had all but finished the song.
         let position = duration > 0 && offer.position > duration - 3 ? 0 : offer.position
-        await environment.play(offer.queue.songs.map { QueueItem.from($0) }, offer.queue.currentIndex, position)
+        let account = environment.accountKey()
+        await environment.play(
+            offer.queue.songs.map { QueueItem.from($0, account: account) },
+            offer.queue.currentIndex,
+            position
+        )
     }
 
     public func dismissOffer() {

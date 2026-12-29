@@ -192,6 +192,8 @@ final class ShuffleAllSessionTests: XCTestCase {
 
 @MainActor
 final class LocalLibrarySongResolverTests: XCTestCase {
+    override func setUp() async throws { useIdsWithoutAccounts() }
+
     /// Navidrome's native rows carry no cover art id, so a queue built from the response
     /// alone plays with blank artwork. The local row is where it comes from.
     func testPrefersTheLocalRowForArtworkAndNames() async throws {

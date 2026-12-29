@@ -136,10 +136,11 @@ final class ShareParserTests: XCTestCase {
         XCTAssertEqual(status, 403)
     }
 
-    /// A transport failure with no response at all still has to produce an error.
-    func testMissingStatusFallsBackToServerError() {
-        guard case .server = BackendApiError.from(status: nil, message: "Timed out") else {
-            return XCTFail("a statusless failure should map to .server")
+    /// No response at all isn't an answer from the server, and edits that fail this way are
+    /// kept to be sent again.
+    func testMissingStatusMeansTheServerWasNotReached() {
+        guard case .unreachable = BackendApiError.from(status: nil, message: "Timed out") else {
+            return XCTFail("a statusless failure should map to .unreachable")
         }
     }
 

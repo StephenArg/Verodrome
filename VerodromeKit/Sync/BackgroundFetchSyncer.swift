@@ -14,7 +14,6 @@ public final class BackgroundFetchSyncer {
     }
 
     public func run() async {
-        _ = try? await VerodromeKit.shared.ensureActiveLibrarySyncer()
         await librarySyncer.syncNewest()
         policyPrune?()
     }

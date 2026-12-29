@@ -14,6 +14,11 @@ struct VerodromeApp: App {
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
+        // CarPlay and the first screen read the library before `initialize()` gets to this.
+        LibraryScope.shared.refresh()
+        if !RemovedSongs.shared.isEmpty {
+            RemovedSongs.shared.deleteAll(in: PersistentStorage.shared.mainContext)
+        }
         _themeManager = StateObject(wrappedValue: ThemeManager(settings: VerodromeKit.shared.settings))
     }
 
@@ -42,6 +47,7 @@ struct VerodromeApp: App {
                     WatchRemoteController.shared.libraryDidStart()
                     themeManager.applyTheme()
                     LaunchProgress.shared.finish(.player)
+                    DeepLinkHandler.launchDidFinish()
                     await kit.remoteQueue.check()
                 }
                 .overlay {
@@ -51,10 +57,7 @@ struct VerodromeApp: App {
                 }
                 .animation(.easeInOut(duration: 0.2), value: kit.isRemappingCanonicalIds)
                 .onOpenURL { url in
-                    Task {
-                        // Router is owned by RootLaunchView; post for handling when main is active.
-                        NotificationCenter.default.post(name: .verodromeOpenURL, object: url)
-                    }
+                    DeepLinkHandler.open(url)
                 }
                 .onChange(of: kit.accountStore.isLoggedIn) { _, _ in
                     themeManager.applyTheme()

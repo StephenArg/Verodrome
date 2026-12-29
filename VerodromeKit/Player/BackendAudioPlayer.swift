@@ -32,6 +32,9 @@ public final class BackendAudioPlayer: NSObject, ObservableObject {
     /// Fires when the streaming engine fails mid-load or mid-playback (most often a
     /// network drop). The engine is unusable until the next `play(item:)`.
     public var onPlaybackError: ((AudioPlayerError) -> Void)?
+    /// Fires right before the engine is asked for sound, which is when to take the audio
+    /// over from other apps.
+    public var onWillStartAudio: (() -> Void)?
 
     private let streamingPlayer: AudioStreaming.AudioPlayer
     private let urlProvider: any StreamURLProviding
@@ -49,6 +52,14 @@ public final class BackendAudioPlayer: NSObject, ObservableObject {
     private var gaplessEnabled = true
     private var pendingNextURL: URL?
     private var pendingNextQuality: AudioTranscodeQuality?
+    /// What the engine is holding behind the current track, in the order it plays them. It
+    /// can't give up a track it has begun reading, which it does as soon as the one before is
+    /// fully read (about ten seconds ahead), so this can include tracks that were taken back.
+    private var engineQueue: [String] = []
+    /// Tracks the engine has read to their end, out of the current one and `engineQueue`.
+    private var fullyReadURLs: Set<String> = []
+    /// Everything handed to the engine since it last started afresh, whether taken back or not.
+    private var handedOverURLs: Set<String> = []
     private var isCrossfading = false
     /// Absolute string of the URL currently intended to play. Finish callbacks for other
     /// entries (e.g. the track we just skipped away from) are ignored — matches Amperfy.
@@ -62,6 +73,10 @@ public final class BackendAudioPlayer: NSObject, ObservableObject {
     /// Offset to seek to once the engine reports the entry as playing. `seek(to:)` is a
     /// no-op until AudioStreaming has an `audioPlayingEntry`, so it cannot run inline.
     private var pendingSeek: TimeInterval?
+    /// While the address of the next track is looked up, the engine still has the previous one.
+    /// A jump made then is kept in `jumpedTo` and is where the track starts.
+    private var isFindingAddress = false
+    private var jumpedTo: TimeInterval?
     /// How long the engine may report no forward progress before we declare the stream
     /// dead. Comfortably above AudioStreaming's own 2s underrun rebuffer threshold.
     private static let stallTimeout: TimeInterval = 12
@@ -179,6 +194,7 @@ public final class BackendAudioPlayer: NSObject, ObservableObject {
         if enabled {
             gaplessEnabled = false
             crossfadeSeconds = 0
+            cancelCrossfade()
             clearPendingNext()
         }
     }
@@ -189,9 +205,51 @@ public final class BackendAudioPlayer: NSObject, ObservableObject {
     public func clearPendingNext() {
         if let url = pendingNextURL {
             streamingPlayer.removeFromQueue(url: url)
+            if let index = engineQueue.firstIndex(of: url.absoluteString) {
+                let previous = index == 0 ? currentPlayURL : engineQueue[index - 1]
+                if !fullyReadURLs.contains(previous) { engineQueue.remove(at: index) }
+            }
         }
         pendingNextURL = nil
+    }
+
+    /// Takes back a fade into the next track, for when the current one is to go on after all.
+    private func cancelCrossfade() {
+        guard isCrossfading else { return }
         isCrossfading = false
+        cancelVolumeFade()
+        streamingPlayer.volume = 1
+    }
+
+    /// Hands the engine the track to join on, unless it is already holding it: a track that
+    /// was taken back too late and then put back would otherwise play twice.
+    private func queueOnEngine(_ url: URL) {
+        guard !engineQueue.contains(url.absoluteString) else { return }
+        engineQueue.append(url.absoluteString)
+        handedOverURLs.insert(url.absoluteString)
+        streamingPlayer.queue(url: url)
+    }
+
+    /// To be called after every `streamingPlayer.play`. With a full buffer the engine's reader
+    /// sleeps, and `play` wakes it just before saying there is a new track. While the next
+    /// track was being read already, about one in six times it went back to sleep, and the new
+    /// track never started. Taking a track off the queue wakes it too, even one that isn't there.
+    private func wakeEngine() {
+        guard let nothing = URL(string: "verodrome:nothing") else { return }
+        streamingPlayer.removeFromQueue(url: nothing)
+    }
+
+    /// The engine drops everything it was holding when an entry is played directly.
+    private func forgetEngineQueue() {
+        engineQueue.removeAll()
+        fullyReadURLs.removeAll()
+        handedOverURLs.removeAll()
+    }
+
+    /// The engine went on to `url`, the current track by now.
+    private func engineMovedOn(to url: String) {
+        if let index = engineQueue.firstIndex(of: url) { engineQueue.removeFirst(index + 1) }
+        fullyReadURLs.formIntersection(engineQueue + [url])
     }
 
     /// Drops the identity of the outgoing stream so a late EOF or gapless hand-off cannot
@@ -294,6 +352,7 @@ public final class BackendAudioPlayer: NSObject, ObservableObject {
         // fade-in waits for first progress so a buffering stream isn't heard at full
         // volume.
         cancelVolumeFade()
+        isCrossfading = false
         wantsStartRamp = true
         streamingPlayer.volume = 0
         transcodeSeekTask?.cancel()
@@ -301,6 +360,8 @@ public final class BackendAudioPlayer: NSObject, ObservableObject {
         dropAbandonedTranscodeCache(keeping: item)
         transcodeStream = nil
         isLoadingTrack = true
+        isFindingAddress = true
+        jumpedTo = nil
         wantsPlayback = true
         isPlaying = true
         if streamingPlayer.state == .playing || streamingPlayer.state == .running
@@ -345,7 +406,7 @@ public final class BackendAudioPlayer: NSObject, ObservableObject {
                 PlayTrace.mark("URL resolved (\(source))", details: url.lastPathComponent)
             } catch {
                 guard isStillCurrent() else { throw error }
-                restoreVolumeAfterFailedStart()
+                settleAfterFailedStart(of: item, at: foundAddress(startingAt: startAt))
                 throw error
             }
         }
@@ -353,6 +414,7 @@ public final class BackendAudioPlayer: NSObject, ObservableObject {
             PlayTrace.mark("BackendAudioPlayer.play discarded — superseded")
             return
         }
+        let startAt = foundAddress(startingAt: startAt)
         // Paused while the URL was resolving: show the track at its position without
         // starting the engine (see `park`), so play picks it up from there.
         guard wantsPlayback else {
@@ -372,9 +434,11 @@ public final class BackendAudioPlayer: NSObject, ObservableObject {
         // finish callback (stopReason .none / .userAction) cannot advance the queue.
         ignoreFinishCallbacks = true
         currentPlayURL = url.absoluteString
+        forgetEngineQueue()
+        onWillStartAudio?()
         if let quality = streamedTranscode?.quality {
             // One transfer: plays as it arrives and lands in the cache when complete.
-            let server = AACSupport.shared.currentServer
+            let server = AACSupport.shared.server(ofPlayableId: item.playableId)
             let streamSource = CachingStreamSource(
                 url: url,
                 fallbackURL: fallbackURL,
@@ -398,6 +462,7 @@ public final class BackendAudioPlayer: NSObject, ObservableObject {
             PlayTrace.mark("streamingPlayer.play(url:) call", details: "source=\(source)")
             streamingPlayer.play(url: url)
         }
+        wakeEngine()
         ignoreFinishCallbacks = false
         // Re-assert (or re-roll, in Random mode) — engine may snap back to 1× on a new URL.
         applySessionRateForNewTrack()
@@ -417,7 +482,14 @@ public final class BackendAudioPlayer: NSObject, ObservableObject {
         }
     }
 
-    public func preloadNext(item: QueueItem, maxBitrate: Int?, format: StreamFormat) async {
+    /// - Parameter isStillNext: asked once the track is ready, which for a transcode that has
+    ///   to download first can be long after the queue moved on.
+    public func preloadNext(
+        item: QueueItem,
+        maxBitrate: Int?,
+        format: StreamFormat,
+        isStillNext: () -> Bool = { true }
+    ) async {
         guard gaplessEnabled || crossfadeSeconds > 0 else { return }
         do {
             let quality = AudioTranscodeQuality.from(format: format, maxBitrate: maxBitrate)
@@ -428,14 +500,18 @@ public final class BackendAudioPlayer: NSObject, ObservableObject {
                 format: format
             )
             let url = local.url
-            guard url != pendingNextURL else { return }
+            guard isStillNext(), url != pendingNextURL else { return }
             // Drop whatever was queued before, otherwise a second preload stacks another
             // entry behind the current track and the engine plays the stale one.
             clearPendingNext()
+            // The same song twice in a row. The engine names tracks by their URL, so it
+            // could never be told apart from the current one: the end of the current one
+            // starts it instead.
+            guard url.absoluteString != currentPlayURL else { return }
             pendingNextURL = url
             pendingNextQuality = local.quality
             if gaplessEnabled && crossfadeSeconds <= 0 {
-                streamingPlayer.queue(url: url)
+                queueOnEngine(url)
             }
         } catch {}
     }
@@ -449,10 +525,13 @@ public final class BackendAudioPlayer: NSObject, ObservableObject {
         format: StreamFormat
     ) async throws -> (url: URL, source: String, quality: AudioTranscodeQuality, fromCache: Bool, isTranscodeStream: Bool) {
         let wanted = AudioTranscodeQuality.from(format: format, maxBitrate: maxBitrate)
-        if let local = try localFile(for: item, quality: wanted) {
+        if let local = try await playableFile(for: item, quality: wanted) {
             return (local.url, "cache", local.quality, true, false)
         }
-        let quality = AACSupport.shared.usableAtOnce(wanted)
+        let quality = AACSupport.shared.usableAtOnce(
+            wanted,
+            on: AACSupport.shared.server(ofPlayableId: item.playableId)
+        )
         let remote = try await urlProvider.streamURL(
             forPlayableId: item.playableId,
             maxBitrate: maxBitrate,
@@ -469,7 +548,7 @@ public final class BackendAudioPlayer: NSObject, ObservableObject {
         maxBitrate: Int?,
         format: StreamFormat
     ) async throws -> (url: URL, quality: AudioTranscodeQuality) {
-        if let local = try localFile(for: item, quality: quality) {
+        if let local = try await playableFile(for: item, quality: quality) {
             return local
         }
         if quality == .original {
@@ -481,6 +560,16 @@ public final class BackendAudioPlayer: NSObject, ObservableObject {
             return (remote, quality)
         }
         return try await transcodeCacheTask(for: item, quality: quality).value
+    }
+
+    /// `localFile`, in an order the engine can read.
+    private func playableFile(
+        for item: QueueItem,
+        quality: AudioTranscodeQuality
+    ) async throws -> (url: URL, quality: AudioTranscodeQuality)? {
+        guard let local = try localFile(for: item, quality: quality) else { return nil }
+        if TableFirstM4A.isNeeded(for: local.url) { await TableFirstM4A.rearrange(local.url) }
+        return local
     }
 
     /// The cached file for this quality, or else a better one: a song that is on the phone
@@ -609,6 +698,7 @@ public final class BackendAudioPlayer: NSObject, ObservableObject {
             cancelVolumeFade()
             streamingPlayer.volume = 1
         }
+        cancelCrossfade()
         wantsPlayback = false
         streamingPlayer.pause()
         isPlaying = false
@@ -623,6 +713,7 @@ public final class BackendAudioPlayer: NSObject, ObservableObject {
             isPlaying = true
             return
         }
+        onWillStartAudio?()
         streamingPlayer.resume()
         // Re-assert rate: some engine transitions snap back to 1×.
         streamingPlayer.rate = playbackRate
@@ -642,14 +733,18 @@ public final class BackendAudioPlayer: NSObject, ObservableObject {
         wantsPlayback = false
         wantsStartRamp = false
         cancelVolumeFade()
+        isCrossfading = false
         streamingPlayer.volume = 1
         clearPendingNext()
         currentPlayURL = ""
+        forgetEngineQueue()
         streamingPlayer.stop()
         ignoreFinishCallbacks = false
         isPlaying = false
         currentTime = 0
         pendingSeek = nil
+        isFindingAddress = false
+        jumpedTo = nil
         stallDetector.reset()
         stopProgressTimer()
         setRate(sessionPlaybackRate)
@@ -670,10 +765,31 @@ public final class BackendAudioPlayer: NSObject, ObservableObject {
         currentTime = item.isLiveStream ? 0 : position
     }
 
+    /// Ends the wait for an address. Returns where to start: at `position`, unless it was
+    /// changed meanwhile.
+    private func foundAddress(startingAt position: TimeInterval) -> TimeInterval {
+        defer { isFindingAddress = false; jumpedTo = nil }
+        return jumpedTo ?? position
+    }
+
     public func seek(to seconds: TimeInterval) {
+        if isFindingAddress {
+            jumpedTo = seconds
+            currentTime = seconds
+            return
+        }
+        // Scrubbing back out of the last seconds means the next track isn't due yet. The
+        // fade starts over when the end comes round again.
+        cancelCrossfade()
         if let stream = transcodeStream, stream.url == currentPlayURL {
             seekTranscodeStream(stream, to: seconds)
             return
+        }
+        // A track that was fully read is read again from there, and the engine drops what it
+        // was holding behind it.
+        if fullyReadURLs.contains(currentPlayURL) {
+            engineQueue.removeAll()
+            fullyReadURLs.removeAll()
         }
         streamingPlayer.seek(to: seconds)
         currentTime = seconds
@@ -741,13 +857,16 @@ public final class BackendAudioPlayer: NSObject, ObservableObject {
         let next = pendingNextURL
         clearPendingNext()
         cancelVolumeFade()
+        isCrossfading = false
         wantsStartRamp = true
         streamingPlayer.volume = 0
         isLoadingTrack = true
         pendingSeek = seconds > 1 ? seconds : nil
         ignoreFinishCallbacks = true
         currentPlayURL = file.absoluteString
+        forgetEngineQueue()
         streamingPlayer.play(url: file)
+        wakeEngine()
         ignoreFinishCallbacks = false
         streamingPlayer.rate = playbackRate
         currentTime = seconds
@@ -757,7 +876,7 @@ public final class BackendAudioPlayer: NSObject, ObservableObject {
         if let next {
             pendingNextURL = next
             if gaplessEnabled && crossfadeSeconds <= 0 {
-                streamingPlayer.queue(url: next)
+                queueOnEngine(next)
             }
         }
     }
@@ -885,7 +1004,7 @@ public final class BackendAudioPlayer: NSObject, ObservableObject {
         let dur = streamingPlayer.duration
         // AudioStreaming reports `progress == 0` while `pendingNext` or briefly during
         // seek setup. Do not snap the UI clock back to 0:00 while audio is playing.
-        if progress.isFinite, pendingSeek == nil {
+        if progress.isFinite, pendingSeek == nil, jumpedTo == nil {
             let looksLikeTransientZero = progress == 0 && isPlaying && currentTime > 1
             if !looksLikeTransientZero, abs(progress - currentTime) >= 0.05 {
                 currentTime = progress
@@ -939,6 +1058,7 @@ public final class BackendAudioPlayer: NSObject, ObservableObject {
         stallDetector.reset()
         wantsStartRamp = false
         cancelVolumeFade()
+        isCrossfading = false
         streamingPlayer.volume = 1
         // Preserve the position so the retry can pick up where the audio died.
         currentTime = position
@@ -951,11 +1071,19 @@ public final class BackendAudioPlayer: NSObject, ObservableObject {
         guard remaining <= crossfadeSeconds, remaining > 0 else { return }
         // Only latch the flag once there is something to fade into, otherwise a failed
         // preload would disable crossfade for the rest of the track.
-        guard let next = pendingNextURL else { return }
+        guard pendingNextURL != nil else { return }
         isCrossfading = true
-        fadeVolume(to: 0, duration: crossfadeSeconds) { [weak self] in
-            guard let self else { return }
+        // Less than the full length when playback comes back into the last seconds, after a
+        // pause or a seek: the fade still has to be over before the track is.
+        let fade = min(crossfadeSeconds, remaining / Double(max(playbackRate, 0.5)))
+        fadeVolume(to: 0, duration: fade) { [weak self] in
+            // Read now: a queue edit during the fade can have put another track next. With
+            // none ready, the end of the current track moves the queue on.
+            guard let self, let next = self.pendingNextURL else { return }
+            self.forgetEngineQueue()
+            self.handedOverURLs.insert(next.absoluteString)
             self.streamingPlayer.play(url: next)
+            self.wakeEngine()
             self.streamingPlayer.volume = 0
             self.fadeVolume(to: 1, duration: max(self.crossfadeSeconds * 0.5, 0.1), completion: nil)
         }
@@ -969,11 +1097,17 @@ public final class BackendAudioPlayer: NSObject, ObservableObject {
         }
     }
 
-    private func restoreVolumeAfterFailedStart() {
+    /// Nothing was started, so nothing is playing either: left as it was, the play button
+    /// showed "playing" over silence, and the clock of the last song kept running.
+    private func settleAfterFailedStart(of item: QueueItem, at position: TimeInterval) {
         isLoadingTrack = false
         wantsStartRamp = false
         cancelVolumeFade()
         streamingPlayer.volume = 1
+        stopProgressTimer()
+        isPlaying = false
+        duration = item.isLiveStream ? 0 : item.duration
+        currentTime = item.isLiveStream ? 0 : position
     }
 
     private func cancelVolumeFade() {
@@ -1016,7 +1150,10 @@ extension BackendAudioPlayer: AudioPlayerDelegate {
             // arrives. A callback for an entry we already gave up on (play / error both
             // clear `currentPlayURL`) must not resurrect the playing state.
             guard entryId.id == self.currentPlayURL
-                    || entryId.id == self.pendingNextURL?.absoluteString else { return }
+                    || entryId.id == self.pendingNextURL?.absoluteString else {
+                self.replaceWithdrawnTrack(entryId.id)
+                return
+            }
             if let offset = self.pendingSeek, entryId.id == self.currentPlayURL {
                 self.pendingSeek = nil
                 PlayTrace.mark("applying resume offset", details: "\(Int(offset))s")
@@ -1034,6 +1171,7 @@ extension BackendAudioPlayer: AudioPlayerDelegate {
                 self.isLoadingTrack = false
                 self.playingQuality = self.pendingNextQuality
                 self.pendingNextURL = nil
+                self.engineMovedOn(to: entryId.id)
                 self.isCrossfading = false
                 // New song via gapless — re-roll before the engine rate is re-asserted.
                 self.applySessionRateForNewTrack()
@@ -1051,6 +1189,18 @@ extension BackendAudioPlayer: AudioPlayerDelegate {
         }
     }
 
+    /// The engine went on to a track the queue no longer has next. The one before it is over
+    /// all the same, so this counts as its end, and the queue picks what really follows.
+    private func replaceWithdrawnTrack(_ url: String) {
+        guard !currentPlayURL.isEmpty, handedOverURLs.contains(url) else { return }
+        PlayTrace.mark("engine started a track that left the queue — moving on")
+        cancelVolumeFade()
+        streamingPlayer.volume = 0
+        currentPlayURL = ""
+        forgetEngineQueue()
+        onTrackFinished?()
+    }
+
     /// AudioStreaming ignores `pause()` until an entry is running, so a pause pressed
     /// while a track was still opening (or mid-crossfade) can be overtaken by the engine
     /// starting anyway. Hold it to what the user asked for.
@@ -1059,7 +1209,12 @@ extension BackendAudioPlayer: AudioPlayerDelegate {
         pause()
     }
 
-    public nonisolated func audioPlayerDidFinishBuffering(player: AudioStreaming.AudioPlayer, with entryId: AudioEntryId) {}
+    public nonisolated func audioPlayerDidFinishBuffering(player: AudioStreaming.AudioPlayer, with entryId: AudioEntryId) {
+        Task { @MainActor in
+            guard entryId.id == self.currentPlayURL || self.engineQueue.contains(entryId.id) else { return }
+            self.fullyReadURLs.insert(entryId.id)
+        }
+    }
 
     public nonisolated func audioPlayerStateChanged(
         player: AudioStreaming.AudioPlayer,
@@ -1132,6 +1287,7 @@ extension BackendAudioPlayer: AudioPlayerDelegate {
             self.stallDetector.reset()
             self.wantsStartRamp = false
             self.cancelVolumeFade()
+            self.isCrossfading = false
             self.streamingPlayer.volume = 1
             self.currentTime = position
             self.onPlaybackError?(error)

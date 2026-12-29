@@ -3,6 +3,8 @@ import XCTest
 
 @MainActor
 final class PlayQueueHandlerTests: XCTestCase {
+    override func setUp() async throws { useIdsWithoutAccounts() }
+
     private static func songs(_ count: Int) -> [QueueItem] {
         (0..<count).map { QueueItem(playableId: "\($0)", title: "Song \($0)") }
     }

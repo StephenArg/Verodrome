@@ -7,14 +7,15 @@ struct DownloadsView: View {
     @EnvironmentObject private var player: PlayerViewModel
     @EnvironmentObject private var shuffle: ShuffleAllCoordinator
     @EnvironmentObject private var router: AppRouter
+    @ObservedObject private var scope = LibraryScope.shared
 
     @State private var albumRows: [DownloadedAlbumRow] = []
     @State private var downloadedRows: [DownloadedSongRow] = []
     /// Titles for songs that are downloading but not on disk yet, so the in-progress
     /// section can name a track the downloaded list has never seen.
     @State private var inFlightRows: [String: DownloadedSongRow] = [:]
-    /// remoteId → row for O(1) in-progress / waiting / failed lookups.
-    @State private var songRowByRemoteId: [String: DownloadedSongRow] = [:]
+    /// `Song.playableId` → row for O(1) in-progress / waiting / failed lookups.
+    @State private var songRowByPlayableId: [String: DownloadedSongRow] = [:]
     /// album compound id → song row ids (select cascade).
     @State private var songsByAlbumId: [String: Set<String>] = [:]
     /// song row id → album compound id (select cascade).
@@ -108,7 +109,7 @@ struct DownloadsView: View {
                     // rebuild the album / song sections.
                     DownloadsInProgressSection(
                         workingIds: workingIds,
-                        rowsByRemoteId: songRowByRemoteId
+                        rowsByPlayableId: songRowByPlayableId
                     )
 
                     if !waitingRows.isEmpty {
@@ -133,7 +134,7 @@ struct DownloadsView: View {
                     if !failedIds.isEmpty {
                         Section("Failed") {
                             ForEach(Array(failedIds).sorted(), id: \.self) { id in
-                                let title = title(forRemoteId: id)
+                                let title = title(forPlayableId: id)
                                 HStack {
                                     Text(title)
                                     Spacer()
@@ -238,7 +239,7 @@ struct DownloadsView: View {
             title: row.title,
             subtitle: row.subtitle,
             artworkURL: row.artworkToken,
-            isPlaying: nowPlaying.currentItem?.playableId == row.remoteId,
+            isPlaying: nowPlaying.currentItem?.playableId == row.playableId,
             trailing: row.durationText,
             isExplicit: row.isExplicit
         )
@@ -315,30 +316,30 @@ struct DownloadsView: View {
     /// Changes whenever a download starts, finishes, or fails — each of those moves a
     /// song between the sections below. Progress ticks do not change this key.
     private var reloadKey: String {
-        "\(completedCount)-\(workingIds.count)-\(failedIds.count)-\(deferredIds.count)"
+        "\(completedCount)-\(workingIds.count)-\(failedIds.count)-\(deferredIds.count)-\(scope.filter.playlists)"
     }
 
     /// Downloads parked until Wi-Fi. They have no file yet, so the metadata comes from
     /// the same in-flight lookup the In Progress section uses.
     private var waitingRows: [DownloadedSongRow] {
         deferredIds
-            .compactMap { songRowByRemoteId[$0] }
+            .compactMap { songRowByPlayableId[$0] }
             .sorted { $0.title < $1.title }
     }
 
-    private func title(forRemoteId id: String) -> String {
-        songRowByRemoteId[id]?.title ?? id
+    private func title(forPlayableId id: String) -> String {
+        songRowByPlayableId[id]?.title ?? id
     }
 
     /// Membership-only album glyph — no live progress rings (those stay in In Progress).
     private func albumDownloadStatus(for row: DownloadedAlbumRow) -> DownloadStatus {
-        // In-flight / deferred / failed remotes aren't always in `songRemoteIds` (that
-        // list is only what's already on disk). Map through the remoteId index instead;
+        // In-flight / deferred / failed remotes aren't always in `songIds` (that
+        // list is only what's already on disk). Map through the id index instead;
         // those sets stay small so scanning them per album is cheap.
-        if workingIds.contains(where: { songRowByRemoteId[$0]?.albumId == row.id }) {
+        if workingIds.contains(where: { songRowByPlayableId[$0]?.albumId == row.id }) {
             return .pending
         }
-        if deferredIds.contains(where: { songRowByRemoteId[$0]?.albumId == row.id }) {
+        if deferredIds.contains(where: { songRowByPlayableId[$0]?.albumId == row.id }) {
             return .waiting
         }
         let downloaded = row.downloadedSongIds.count
@@ -348,7 +349,7 @@ struct DownloadsView: View {
         if downloaded > 0, downloaded < row.trackTotal {
             return .partial
         }
-        if failedIds.contains(where: { songRowByRemoteId[$0]?.albumId == row.id }) {
+        if failedIds.contains(where: { songRowByPlayableId[$0]?.albumId == row.id }) {
             return .failed
         }
         return downloaded > 0 ? .downloaded : .none
@@ -356,10 +357,16 @@ struct DownloadsView: View {
 
     private func syncDownloadMembership() {
         let center = DownloadCenter.shared
-        workingIds = center.workingIds
-        deferredIds = center.deferredIds
-        failedIds = center.failedIds
+        workingIds = center.workingIds.filter(isOnScreen)
+        deferredIds = center.deferredIds.filter(isOnScreen)
+        failedIds = center.failedIds.filter(isOnScreen)
         completedCount = center.completedIds.count
+    }
+
+    /// Whether a download belongs to an account whose library is shown.
+    private func isOnScreen(_ playableId: String) -> Bool {
+        guard let account = ScopedID.accountKey(of: playableId) else { return true }
+        return LibraryScope.current.includesAccount(of: "\(account)::")
     }
 
     private func shuffleDownloaded() {
@@ -420,16 +427,16 @@ struct DownloadsView: View {
         albumIdBySongId = albumBySong
     }
 
-    private func rebuildRemoteIdIndex() {
+    private func rebuildPlayableIdIndex() {
         var index: [String: DownloadedSongRow] = [:]
         index.reserveCapacity(downloadedRows.count + inFlightRows.count)
         for row in downloadedRows {
-            index[row.remoteId] = row
+            index[row.playableId] = row
         }
-        for (remoteId, row) in inFlightRows {
-            index[remoteId] = row
+        for (id, row) in inFlightRows {
+            index[id] = row
         }
-        songRowByRemoteId = index
+        songRowByPlayableId = index
     }
 
     private func reload() async {
@@ -441,14 +448,15 @@ struct DownloadsView: View {
         let pendingIds = center.workingIds
             .union(center.failedIds)
             .union(center.deferredIds)
-            .subtracting(fetched.songs.map(\.remoteId))
-        let pending = pendingIds.isEmpty ? [:] : await Self.fetchRows(remoteIds: pendingIds)
+            .filter(isOnScreen)
+            .subtracting(fetched.songs.map(\.playableId))
+        let pending = pendingIds.isEmpty ? [:] : await Self.fetchRows(playableIds: pendingIds)
         guard generation == loadGeneration else { return }
         albumRows = fetched.albums
         downloadedRows = fetched.songs
         inFlightRows = pending
         rebuildSelectionMaps()
-        rebuildRemoteIdIndex()
+        rebuildPlayableIdIndex()
         hasLoadedOnce = true
         // Drop selection IDs that no longer exist after a background reload.
         let valid = allSelectableIds
@@ -461,18 +469,19 @@ struct DownloadsView: View {
     ) {
         do {
             return try await PersistentStorage.shared.backgroundActor.perform { context in
+                let filter = LibraryScope.current
                 // `relFilePath` is the stored column behind `isDownloadedLocally`; a
                 // predicate cannot key-path into the computed property.
                 let songs = try context.fetch(
                     FetchDescriptor<Song>(
                         predicate: #Predicate<Song> { $0.relFilePath != nil },
-                        sortBy: [SortDescriptor(\Song.title)]
+                        sortBy: [SortDescriptor(\Song.sortTitle)]
                     )
-                )
+                ).filter { filter.includesAccount(of: $0.compoundRemoteId) }
 
                 // Group downloaded songs by album without faulting `album.songs`.
                 var albumMeta: [String: Album] = [:]
-                var downloadedRemoteIdsByAlbum: [String: Set<String>] = [:]
+                var downloadedIdsByAlbum: [String: Set<String>] = [:]
                 var songRows: [DownloadedSongRow] = []
                 songRows.reserveCapacity(songs.count)
 
@@ -482,11 +491,11 @@ struct DownloadsView: View {
                     songRows.append(DownloadedSongRow(song: song, albumId: albumId))
                     guard let album, let albumId else { continue }
                     albumMeta[albumId] = album
-                    downloadedRemoteIdsByAlbum[albumId, default: []].insert(song.remoteId)
+                    downloadedIdsByAlbum[albumId, default: []].insert(song.playableId)
                 }
 
                 let albumRows = albumMeta.map { albumId, album -> DownloadedAlbumRow in
-                    let downloadedIds = downloadedRemoteIdsByAlbum[albumId] ?? []
+                    let downloadedIds = downloadedIdsByAlbum[albumId] ?? []
                     let downloadedList = Array(downloadedIds)
                     return DownloadedAlbumRow(
                         id: albumId,
@@ -494,11 +503,11 @@ struct DownloadsView: View {
                         // Prefer the denormalized column so a missing artist
                         // relationship doesn't fault every album during the map.
                         subtitle: album.artistName ?? "Unknown Artist",
-                        artworkToken: album.artworkToken,
+                        artworkToken: album.coverID,
                         isExplicit: album.hasExplicitTrack,
                         // Only the downloaded tracks we already loaded — not the full
                         // album relationship, which can be much larger on partial albums.
-                        songRemoteIds: downloadedList,
+                        songIds: downloadedList,
                         downloadedSongIds: downloadedIds,
                         trackTotal: max(album.trackCount, downloadedIds.count)
                     )
@@ -514,15 +523,18 @@ struct DownloadsView: View {
         }
     }
 
-    private static func fetchRows(remoteIds: Set<String>) async -> [String: DownloadedSongRow] {
+    private static func fetchRows(playableIds: Set<String>) async -> [String: DownloadedSongRow] {
         do {
             return try await PersistentStorage.shared.backgroundActor.perform { context in
-                let ids = remoteIds
+                let ids = Set(playableIds.map { id in
+                    let (account, remoteId) = ScopedID.split(id)
+                    return Song.makeCompoundRemoteId(accountKey: account, remoteId: remoteId)
+                })
                 let songs = try context.fetch(
-                    FetchDescriptor<Song>(predicate: #Predicate<Song> { ids.contains($0.remoteId) })
+                    FetchDescriptor<Song>(predicate: #Predicate<Song> { ids.contains($0.compoundRemoteId) })
                 )
                 return Dictionary(
-                    songs.map { ($0.remoteId, DownloadedSongRow(song: $0)) },
+                    songs.map { ($0.playableId, DownloadedSongRow(song: $0)) },
                     uniquingKeysWith: { first, _ in first }
                 )
             }
@@ -540,47 +552,39 @@ struct DownloadsView: View {
     private func remove(_ row: DownloadedSongRow) {
         let compoundId = row.id
         Task {
-            guard let repository = VerodromeKit.shared.repository(),
-                  let account = try? VerodromeKit.shared.activeAccount(),
-                  let song = try? repository.resolveSong(remoteId: row.remoteId, account: account)
-            else { return }
+            guard let song = VerodromeKit.shared.song(playableId: row.playableId) else { return }
             await LibraryActions.shared.removeDownload(song: song)
             downloadedRows.removeAll { $0.id == compoundId }
             albumRows = albumRows.compactMap { album in
                 var next = album
-                next.downloadedSongIds.remove(row.remoteId)
-                next.songRemoteIds.removeAll { $0 == row.remoteId }
+                next.downloadedSongIds.remove(row.playableId)
+                next.songIds.removeAll { $0 == row.playableId }
                 return next.downloadedSongIds.isEmpty ? nil : next
             }
             rebuildSelectionMaps()
-            rebuildRemoteIdIndex()
+            rebuildPlayableIdIndex()
         }
     }
 
     private func removeSelected() {
         let selectedSongs = selectedSongRows
         guard !selectedSongs.isEmpty else { return }
-        let remoteIds = Set(selectedSongs.map(\.remoteId))
+        let playableIds = Set(selectedSongs.map(\.playableId))
         let compoundIds = Set(selectedSongs.map(\.id))
 
         Task {
-            guard let repository = VerodromeKit.shared.repository(),
-                  let account = try? VerodromeKit.shared.activeAccount()
-            else { return }
-            let songs = selectedSongs.compactMap { row in
-                try? repository.resolveSong(remoteId: row.remoteId, account: account)
-            }
+            let songs = selectedSongs.compactMap { VerodromeKit.shared.song(playableId: $0.playableId) }
             await LibraryActions.shared.removeDownloads(songs: songs)
 
             downloadedRows.removeAll { compoundIds.contains($0.id) }
             albumRows = albumRows.compactMap { album in
                 var next = album
-                next.downloadedSongIds.subtract(remoteIds)
-                next.songRemoteIds.removeAll { remoteIds.contains($0) }
+                next.downloadedSongIds.subtract(playableIds)
+                next.songIds.removeAll { playableIds.contains($0) }
                 return next.downloadedSongIds.isEmpty ? nil : next
             }
             rebuildSelectionMaps()
-            rebuildRemoteIdIndex()
+            rebuildPlayableIdIndex()
             selection.removeAll()
             if albumRows.isEmpty && downloadedRows.isEmpty {
                 editMode = .inactive
@@ -593,13 +597,13 @@ struct DownloadsView: View {
 /// progress ticks from invalidating the rest of `DownloadsView`.
 private struct DownloadsInProgressSection: View {
     let workingIds: Set<String>
-    let rowsByRemoteId: [String: DownloadedSongRow]
+    let rowsByPlayableId: [String: DownloadedSongRow]
 
     @ObservedObject private var downloadCenter = DownloadCenter.shared
 
     private var entries: [(row: DownloadedSongRow, progress: Double?)] {
         workingIds.compactMap { id in
-            guard let row = rowsByRemoteId[id] else { return nil }
+            guard let row = rowsByPlayableId[id] else { return nil }
             return (row, downloadCenter.activeDownloads[id])
         }
         .sorted { $0.row.title < $1.row.title }
@@ -635,14 +639,14 @@ struct DownloadedAlbumRow: Identifiable, Hashable, Sendable {
     let subtitle: String
     let artworkToken: String?
     let isExplicit: Bool
-    var songRemoteIds: [String]
+    var songIds: [String]
     var downloadedSongIds: Set<String>
     let trackTotal: Int
 }
 
 struct DownloadedSongRow: Identifiable, Hashable, Sendable {
     let id: String
-    let remoteId: String
+    let playableId: String
     /// Album compound id when the song belongs to an album; drives select cascade.
     let albumId: String?
     let title: String
@@ -654,11 +658,11 @@ struct DownloadedSongRow: Identifiable, Hashable, Sendable {
 
     init(song: Song, albumId: String? = nil) {
         id = song.compoundRemoteId
-        remoteId = song.remoteId
+        playableId = song.playableId
         self.albumId = albumId ?? song.album?.compoundRemoteId
         title = song.title
         subtitle = song.displayArtist
-        artworkToken = song.displayArtworkToken
+        artworkToken = song.displayCoverID
         duration = song.playDuration
         let minutes = Int(duration) / 60
         let seconds = Int(duration) % 60
@@ -668,7 +672,7 @@ struct DownloadedSongRow: Identifiable, Hashable, Sendable {
 
     var queueItem: QueueItem {
         QueueItem(
-            playableId: remoteId,
+            playableId: playableId,
             kind: .song,
             title: title,
             artistName: subtitle,

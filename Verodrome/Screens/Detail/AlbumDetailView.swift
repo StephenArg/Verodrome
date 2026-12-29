@@ -42,7 +42,7 @@ struct AlbumDetailView: View {
                     DetailHeader(
                         title: album.title,
                         subtitle: album.displayArtist,
-                        subtitleSuffix: " · \(album.year ?? 0)",
+                        subtitleSuffix: album.year.flatMap { $0 > 0 ? " · \($0)" : nil } ?? "",
                         onArtistTap: album.artist.flatMap { artist in
                             let artistID = artist.compoundRemoteId
                             return {
@@ -53,7 +53,7 @@ struct AlbumDetailView: View {
                                 }
                             }
                         },
-                        artworkURL: album.artworkToken,
+                        artworkURL: album.coverID,
                         tintKey: tintKey,
                         showsExplicitBadge: album.hasExplicitTrack,
                         onPlay: { play(shuffle: false) },
@@ -64,33 +64,17 @@ struct AlbumDetailView: View {
                     .listRowBackground(Color.clear)
                 }
 
-                Section("Tracks") {
-                    ForEach(Array(tracks.enumerated()), id: \.element.compoundRemoteId) { index, song in
-                        Button { playSong(song, tracks: tracks) } label: {
-                            EntityRow(
-                                title: song.title,
-                                subtitle: song.displayArtist,
-                                isPlaying: nowPlaying.currentItem?.playableId == song.remoteId,
-                                trailing: formatDuration(song.displayDuration),
-                                trackNumber: song.track ?? (index + 1),
-                                // Live from DownloadCenter — pending/active tracks spin,
-                                // then flip to the downloaded glyph as each file lands.
-                                downloadStatus: downloadCenter.status(
-                                    for: song.remoteId,
-                                    isDownloaded: song.isDownloadedLocally
-                                ),
-                                isExplicit: song.isLyricsExplicit
-                            )
-                        }
-                        .buttonStyle(.plain)
-                        .songActions(song)
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
+                let discs = tracks.byDisc()
+                if discs.showsDiscs {
+                    ForEach(discs) { disc in
+                        Section("Disc \(disc.number)") { trackRows(disc.songs) }
                     }
+                } else {
+                    Section("Tracks") { trackRows(tracks) }
                 }
             }
         }
-        .artworkTintedBackground(key: tintKey, token: albums.first?.artworkToken)
+        .artworkTintedBackground(key: tintKey, token: albums.first?.coverID)
         .detailCollapsingNavTitle(albums.first?.title ?? "")
         .navigationBarTitleDisplayMode(.inline)
         .tint(navigationTint)
@@ -105,28 +89,22 @@ struct AlbumDetailView: View {
             }
         }
         .sheet(isPresented: $showPlaylistSelector) {
-            PlaylistSelectorView { playlist in
-                let songs = tracks
-                Task {
-                    try? await LibraryActions.shared.addSongs(songs, to: playlist)
-                    ActionToast.addedToPlaylist(playlist.name)
-                }
-            }
+            PlaylistSelectorView(songs: tracks)
         }
         .task(
             id: ArtworkTintRequest(
                 key: tintKey,
-                token: albums.first?.artworkToken,
+                token: albums.first?.coverID,
                 revision: tintResolver.revision
             )
         ) {
-            artworkTint = await tintResolver.tint(for: tintKey, token: albums.first?.artworkToken)
+            artworkTint = await tintResolver.tint(for: tintKey, token: albums.first?.coverID)
         }
-        .task(id: albums.first?.remoteId) {
+        .task(id: albums.first?.compoundRemoteId) {
             guard let album = albums.first else { return }
             loadTracks(for: album)
-            guard let remoteId = albums.first?.remoteId else { return }
-            try? await VerodromeKit.shared.ensureActiveLibrarySyncer()?.sync(albumId: remoteId)
+            let syncer = try? await VerodromeKit.shared.ensureLibrarySyncer(forAccount: album.accountKey)
+            try? await syncer?.sync(albumId: album.remoteId)
             if let album = albums.first {
                 loadTracks(for: album)
             }
@@ -135,6 +113,32 @@ struct AlbumDetailView: View {
             if let album = albums.first {
                 loadTracks(for: album)
             }
+        }
+    }
+
+    /// The rows of one disc, or of the whole album when there is only one.
+    private func trackRows(_ songs: [Song]) -> some View {
+        ForEach(Array(songs.enumerated()), id: \.element.compoundRemoteId) { index, song in
+            Button { playSong(song, tracks: tracks) } label: {
+                EntityRow(
+                    title: song.title,
+                    subtitle: song.displayArtist,
+                    isPlaying: nowPlaying.currentItem?.playableId == song.playableId,
+                    trailing: formatDuration(song.displayDuration),
+                    trackNumber: song.track ?? (index + 1),
+                    // Live from DownloadCenter — pending/active tracks spin,
+                    // then flip to the downloaded glyph as each file lands.
+                    downloadStatus: downloadCenter.status(
+                        for: song.playableId,
+                        isDownloaded: song.isDownloadedLocally
+                    ),
+                    isExplicit: song.isLyricsExplicit
+                )
+            }
+            .buttonStyle(.plain)
+            .songActions(song)
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
         }
     }
 
@@ -208,7 +212,7 @@ struct AlbumDetailView: View {
 
             Button {
                 player.addToQueueTemporarily(
-                    queueItems(for: tracks, albumArtworkId: albums.first?.artworkToken)
+                    queueItems(for: tracks, albumArtworkId: albums.first?.coverID)
                 )
             } label: {
                 Label("Add to Queue", systemImage: "text.append")
@@ -226,9 +230,10 @@ struct AlbumDetailView: View {
                 subject: ShareSubject(
                     resourceType: .album,
                     resourceIds: [album.remoteId],
+                    accountKey: album.accountKey,
                     title: album.title,
                     subtitle: album.displayArtist,
-                    artwork: album.artworkToken.map { ArtworkRef(id: $0, kind: .album) }
+                    artwork: album.coverID.map { ArtworkRef(id: $0, kind: .album) }
                 )
             )
 
@@ -246,7 +251,7 @@ struct AlbumDetailView: View {
             .disabled(tracks.isEmpty || isCheckingExplicit || !settings.explicitDetectionEnabled)
 
             Button {
-                let token = album.artworkToken
+                let token = album.coverID
                 Task { await tintResolver.refresh(key: tintKey, token: token) }
             } label: {
                 Label("Refresh Background Color", systemImage: "eyedropper")
@@ -313,26 +318,17 @@ struct AlbumDetailView: View {
     // MARK: - Playback
 
     private func loadTracks(for album: Album) {
-        var songs = album.songs.sorted {
-            ($0.disc ?? 0, $0.track ?? 0) < ($1.disc ?? 0, $1.track ?? 0)
-        }
-        if settings.hideExplicitSongs {
-            songs.removeAll { $0.isLyricsExplicit }
-        }
-        tracks = songs
+        tracks = CollectionSongs.shown(album.songs.inAlbumOrder())
     }
 
     private func play(shuffle: Bool) {
         guard let album = albums.first else { return }
-        var items = queueItems(for: tracks, albumArtworkId: album.artworkToken)
+        let items = queueItems(for: tracks, albumArtworkId: album.coverID)
 
         if items.isEmpty {
             Task {
-                try? await VerodromeKit.shared.ensureActiveLibrarySyncer()?.sync(albumId: album.remoteId)
-                if let album = albums.first {
-                    loadTracks(for: album)
-                }
-                items = queueItems(for: tracks, albumArtworkId: album.artworkToken)
+                let items = await CollectionSongs.queueItems(of: album)
+                loadTracks(for: album)
                 guard !items.isEmpty else {
                     PlayTrace.error("no tracks after sync")
                     return
@@ -348,7 +344,7 @@ struct AlbumDetailView: View {
     }
 
     private func playSong(_ song: Song, tracks: [Song]) {
-        let albumArt = albums.first?.artworkToken
+        let albumArt = albums.first?.coverID
         let items = queueItems(for: tracks, albumArtworkId: albumArt)
         let index = tracks.firstIndex(where: { $0.compoundRemoteId == song.compoundRemoteId }) ?? 0
         startAlbumQueue(items: items, startAt: index)

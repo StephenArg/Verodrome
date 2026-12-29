@@ -439,7 +439,7 @@ private struct MP4Track {
     }
 }
 
-private struct MP4Box {
+struct MP4Box {
     let type: String
     let headerSize: Int
     /// Header included. `Int.max` when the box runs to the end of the file.
@@ -481,7 +481,7 @@ private struct MP4Box {
 }
 
 /// Big-endian numbers read one after another. Nil past the end.
-private struct MP4Fields {
+struct MP4Fields {
     private var rest: ArraySlice<UInt8>
     private(set) var version = 0
     private(set) var flags = 0

@@ -17,7 +17,11 @@ final class CachingStreamSourceTests: XCTestCase {
             /// Silence after this many bytes.
             var pause: (after: Int, seconds: TimeInterval)?
         }
-        nonisolated(unsafe) static var responses: [URL: Response] = [:]
+        static var responses: [URL: Response] {
+            get { lock.withLock { _responses } }
+            set { lock.withLock { _responses = newValue } }
+        }
+        nonisolated(unsafe) private static var _responses: [URL: Response] = [:]
         /// Served once each, before `responses`.
         nonisolated(unsafe) static var first: [URL: [Response]] = [:]
         nonisolated(unsafe) static var failures: [URL: URLError] = [:]
@@ -28,12 +32,16 @@ final class CachingStreamSourceTests: XCTestCase {
             guard let url = request.url else { return nil }
             return lock.withLock {
                 timeouts[url] = request.timeoutInterval
-                guard let next = first[url]?.first else { return responses[url] }
+                guard let next = first[url]?.first else { return _responses[url] }
                 first[url]?.removeFirst()
                 return next
             }
         }
-        private var isStopped = false
+        private var isStopped: Bool {
+            get { Self.lock.withLock { _isStopped } }
+            set { Self.lock.withLock { _isStopped = newValue } }
+        }
+        private var _isStopped = false
 
         override class func canInit(with request: URLRequest) -> Bool { true }
         override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }

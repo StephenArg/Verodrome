@@ -10,6 +10,7 @@ final class RemoteQueueSyncTests: XCTestCase {
     private var server: FakeServer!
 
     override func setUp() async throws {
+        useIdsWithoutAccounts()
         defaults = UserDefaults(suiteName: suite)
         defaults.removePersistentDomain(forName: suite)
         server = FakeServer()

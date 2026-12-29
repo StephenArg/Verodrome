@@ -5,6 +5,7 @@ import VerodromeKit
 struct RootSplitView: View {
     @EnvironmentObject private var settings: SettingsStore
     @EnvironmentObject private var account: AccountStore
+    @EnvironmentObject private var router: AppRouter
     /// Shared with `RootTabView` through `MainContainerView`, so the open section is
     /// still open after the layout changes. Only read when this view is created.
     @Binding var section: RootTabItem
@@ -70,42 +71,15 @@ struct RootSplitView: View {
             detailPath = NavigationPath()
             if let newValue { section = newValue }
         }
+        .onChange(of: router.requestedSection, initial: true) { _, requested in
+            guard let requested else { return }
+            router.requestedSection = nil
+            if selection == requested { detailPath = NavigationPath() } else { selection = requested }
+        }
     }
 
-    @ViewBuilder
     private var detailView: some View {
-        switch selection ?? fallbackSelection {
-        case .search:
-            SearchView()
-        case .home:
-            HomeView()
-        case .library:
-            LibraryHubView()
-        case .settings:
-            SettingsHostView()
-        case .artists:
-            ArtistsView()
-        case .albums:
-            AlbumsView()
-        case .songs:
-            SongsView()
-        case .genres:
-            GenresView()
-        case .playlists:
-            PlaylistsView()
-        case .podcasts:
-            PodcastsView()
-        case .radios:
-            RadiosView()
-        case .downloads:
-            DownloadsView()
-        case .directories:
-            DirectoriesView()
-        case .favorites:
-            FavoritesView()
-        case .shared:
-            SharedView()
-        }
+        RootSectionView(section: selection ?? fallbackSelection)
     }
 
     private var fallbackSelection: RootTabItem {

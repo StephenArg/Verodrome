@@ -18,6 +18,10 @@ public final class SubsonicApi: BackendApi, @unchecked Sendable {
 
     private let server: SubsonicServerApi
     private let mode: Mode
+    /// See `BackendProxy.id`.
+    var owner: UUID? {
+        didSet { server.owner = owner }
+    }
 
     /// Kept from the last successful ping so the track backfill can tell whether this
     /// server is a Navidrome, which has a much cheaper bulk endpoint than Subsonic.
@@ -107,11 +111,13 @@ public final class SubsonicApi: BackendApi, @unchecked Sendable {
         // key, which would read as "the credentials stopped working". Checked on the secret
         // and not the mode, because legacy sign-in takes a key in the password's place too.
         guard isNavidrome, let credentials, !credentials.usesApiKey else { return nil }
-        return NavidromeNativeApi(
+        let native = NavidromeNativeApi(
             baseURL: credentials.normalizedBaseURL,
             username: credentials.username,
             password: credentials.password
         )
+        native.owner = owner
+        return native
     }
 
     public func serverInfo() async throws -> ServerInfo {

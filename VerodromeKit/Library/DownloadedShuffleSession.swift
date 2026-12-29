@@ -69,12 +69,14 @@ public actor DownloadedShuffleSession: ShuffleBatchSession {
     private func drawDownloaded() async throws -> [QueueItem] {
         let hideExplicit = hideExplicit
         let excluding = excluding
+        let filter = LibraryScope.current
         return try await storage.backgroundActor.perform { context in
             let songs = try context.fetch(
                 FetchDescriptor<Song>(predicate: #Predicate<Song> { $0.relFilePath != nil })
             )
             let visible = songs.filter {
-                !(hideExplicit && $0.isLyricsExplicit) && !excluding.contains($0.remoteId)
+                !(hideExplicit && $0.isLyricsExplicit) && !excluding.contains($0.playableId)
+                    && filter.includesAccount(of: $0.compoundRemoteId)
             }
             return visible.map(QueueItem.from).shuffled()
         }

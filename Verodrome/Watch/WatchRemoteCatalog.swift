@@ -2,7 +2,8 @@ import Foundation
 import VerodromeKit
 
 /// The library as the Apple Watch remote sees it: a few short lists, and playback that
-/// starts from them. Reads the local library only, so it answers quickly and offline.
+/// starts from them. The lists are read from the local library, so they answer quickly and
+/// offline; only an album or playlist that was never opened is fetched before it plays.
 ///
 /// Queues are built the way the phone's own screens build them (album order, Hide
 /// Explicit, Recently Played), so music started from the wrist behaves the same.
@@ -10,9 +11,8 @@ import VerodromeKit
 struct WatchRemoteCatalog {
     private var kit: VerodromeKit { .shared }
 
-    var isSignedIn: Bool { account != nil }
+    var isSignedIn: Bool { (try? kit.activeAccount()) != nil }
 
-    private var account: Account? { try? kit.activeAccount() }
     private var repository: LibraryRepository? { kit.repository() }
 
     // MARK: - Lists
@@ -23,7 +23,7 @@ struct WatchRemoteCatalog {
         case .recentlyPlayed:
             items = recentlyPlayed()
         case .recentlyAdded:
-            items = ((try? repository?.fetchAlbums(newestIndexPositive: true)) ?? []).map(Self.item(album:))
+            items = ((try? repository?.fetchNewestAlbums(in: LibraryScope.current)) ?? []).map(Self.item(album:))
         case .playlists:
             items = playlists().map(Self.item(playlist:))
         case .favorites:
@@ -48,13 +48,11 @@ struct WatchRemoteCatalog {
     }
 
     private func playlists() -> [Playlist] {
-        guard let account, let repository else { return [] }
-        return (try? repository.fetchPlaylists(account: account)) ?? []
+        (try? repository?.fetchPlaylists(in: LibraryScope.current)) ?? []
     }
 
     private func favoriteSongs() -> [Song] {
-        guard let account, let repository else { return [] }
-        return (try? repository.fetchSongs(account: account, favoritesOnly: true)) ?? []
+        CollectionSongs.shown((try? repository?.fetchFavoriteSongs(in: LibraryScope.current)) ?? [])
     }
 
     private static func item(album: Album) -> WatchItem {
@@ -92,12 +90,12 @@ struct WatchRemoteCatalog {
     // MARK: - Playback
 
     /// False when the item is gone from the library, or has nothing playable in it.
-    func play(_ item: WatchItem, from list: WatchBrowseList) -> Bool {
+    func play(_ item: WatchItem, from list: WatchBrowseList) async -> Bool {
         switch item.kind {
         case .album:
-            return playAlbum(compoundRemoteId: item.remoteId)
+            return await playAlbum(compoundRemoteId: item.remoteId)
         case .playlist:
-            return playPlaylist(compoundRemoteId: item.remoteId)
+            return await playPlaylist(compoundRemoteId: item.remoteId)
         case .song:
             // Songs are only listed under Favorites; play on through the rest of them.
             let songs = list == .favorites ? favoriteSongs() : []
@@ -109,54 +107,35 @@ struct WatchRemoteCatalog {
         }
     }
 
-    private func playAlbum(compoundRemoteId: String) -> Bool {
+    private func playAlbum(compoundRemoteId: String) async -> Bool {
         guard let album = try? repository?.fetchAlbum(compoundRemoteId: compoundRemoteId) else {
             return false
         }
-        let tracks = Self.hidingExplicit(album.songs.sorted {
-            ($0.disc ?? 0, $0.track ?? 0) < ($1.disc ?? 0, $1.track ?? 0)
-        })
-        let items = tracks.map { QueueItem.from($0, albumArtworkId: album.artworkToken) }
+        let items = await CollectionSongs.queueItems(of: album)
         guard !items.isEmpty else { return false }
         RecentQueueStore.shared.record(album: album)
         return start(items, origin: .album(album.title), shuffle: .off, trigger: "Watch play album")
     }
 
-    private func playPlaylist(compoundRemoteId: String) -> Bool {
+    private func playPlaylist(compoundRemoteId: String) async -> Bool {
         guard let playlist = try? repository?.fetchPlaylist(compoundRemoteId: compoundRemoteId) else {
             return false
         }
-        let songs = playlist.items.sorted { $0.order < $1.order }.compactMap(\.song)
-        guard !songs.isEmpty else { return false }
+        let items = await CollectionSongs.queueItems(of: playlist)
+        guard !items.isEmpty else { return false }
         RecentQueueStore.shared.record(playlist: playlist)
         return start(
-            songs.map(QueueItem.from),
+            items,
             origin: .playlist(playlist.name),
             shuffle: .off,
             trigger: "Watch play playlist"
         )
     }
 
-    /// The same walk as CarPlay's Shuffle All: a batch from the server's random songs,
-    /// or from the local library when the server can't supply one.
+    /// The start of an endless walk, which the phone tops up when it is open.
     func shuffleAll() async -> Bool {
-        if let provider = kit.activeLibrarySyncer as? (any RandomSongProviding) {
-            let session = ShuffleAllSession(
-                provider: provider,
-                resolver: LocalLibrarySongResolver(
-                    accountKey: AccountStore.shared.activeAccountKey()?.storageKey
-                ),
-                ingestor: kit.activeLibraryIngester
-            )
-            if let items = try? await session.next(count: nil), !items.isEmpty {
-                return start(items, shuffle: .off, trigger: "Watch shuffle all")
-            }
-        }
-        guard let account, let songs = try? repository?.fetchSongs(account: account), !songs.isEmpty else {
-            return false
-        }
-        let batch = songs.shuffled().prefix(200).map(QueueItem.from)
-        return start(Array(batch), shuffle: .off, trigger: "Watch shuffle all")
+        let batch = await ShuffleAll.firstBatch()
+        return start(batch.items, origin: batch.origin, shuffle: .off, trigger: "Watch shuffle all")
     }
 
     private func start(
@@ -178,17 +157,11 @@ struct WatchRemoteCatalog {
         return true
     }
 
-    private static func hidingExplicit(_ songs: [Song]) -> [Song] {
-        guard SettingsStore.shared.hideExplicitSongs else { return songs }
-        return songs.filter { !$0.isLyricsExplicit }
-    }
-
     // MARK: - Now playing
 
     /// The library song behind the playing item, when it is a song.
     func currentSong() -> Song? {
-        guard let item = kit.player?.currentItem, item.kind == .song,
-              let account, let repository else { return nil }
-        return try? repository.resolveSong(remoteId: item.playableId, account: account)
+        guard let item = kit.player?.currentItem, item.kind == .song else { return nil }
+        return kit.song(playableId: item.playableId)
     }
 }

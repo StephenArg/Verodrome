@@ -6,14 +6,8 @@ import VerodromeKit
 @MainActor
 enum QueueSongLibrary {
     static func resolveSong(for item: QueueItem) -> Song? {
-        guard item.kind == .song,
-              let account = try? VerodromeKit.shared.activeAccount(),
-              let song = try? VerodromeKit.shared.repository()?.resolveSong(
-                  remoteId: item.playableId,
-                  account: account
-              )
-        else { return nil }
-        return song
+        guard item.kind == .song else { return nil }
+        return VerodromeKit.shared.song(playableId: item.playableId)
     }
 }
 
@@ -312,10 +306,7 @@ private struct QueueRowMenuPresentation: Identifiable {
 /// Presents a system share sheet for a song title (and optional artist).
 @MainActor
 func presentSongShareSheet(title: String?, artist: String?) {
-    guard let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
-          let root = scene.windows.first?.rootViewController else { return }
-    var top = root
-    while let presented = top.presentedViewController { top = presented }
+    guard let top = ShareComposer.topViewController() else { return }
 
     var items: [Any] = []
     if let title, let artist, !artist.isEmpty {
@@ -326,12 +317,11 @@ func presentSongShareSheet(title: String?, artist: String?) {
     if items.isEmpty { items.append("Now Playing") }
 
     let activity = UIActivityViewController(activityItems: items, applicationActivities: nil)
-    let host = UIViewController()
-    host.modalPresentationStyle = .overFullScreen
-    host.view.backgroundColor = .clear
-    activity.completionWithItemsHandler = { _, _, _, _ in
-        host.dismiss(animated: true)
-    }
-    host.present(activity, animated: true)
-    top.present(host, animated: true)
+    // iPad shows it as a popover, which needs somewhere to point.
+    activity.popoverPresentationController?.sourceView = top.view
+    activity.popoverPresentationController?.sourceRect = CGRect(
+        x: top.view.bounds.midX, y: top.view.bounds.midY, width: 0, height: 0
+    )
+    activity.popoverPresentationController?.permittedArrowDirections = []
+    top.present(activity, animated: true)
 }

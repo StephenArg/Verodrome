@@ -21,12 +21,14 @@ enum TranscodeDownload {
         session: ProgressDownloadSession,
         onProgress: @escaping @Sendable (Double) -> Void = { _ in }
     ) async throws -> Result {
+        // One session per song: it stays in memory for good unless it is closed.
+        defer { session.cancel() }
         let quality = AudioTranscodeQuality.from(format: format, maxBitrate: maxBitrate)
         let url = try await urlProvider.downloadURL(forPlayableId: id, maxBitrate: maxBitrate, format: format)
         guard quality.isAAC else {
             return Result(file: try await session.download(from: url, onProgress: onProgress), quality: quality)
         }
-        let server = await AACSupport.shared.currentServer
+        let server = await AACSupport.shared.server(ofPlayableId: id)
         do {
             let file = try await session.download(
                 from: url,

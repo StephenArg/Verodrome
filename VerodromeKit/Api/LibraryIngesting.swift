@@ -343,7 +343,7 @@ public struct IngestRadio: Sendable, Hashable {
 /// Decouples library sync from persistence (SwiftData, Core Data, etc.).
 public protocol LibraryIngesting: AnyObject, Sendable {
     func beginSync() async throws
-    /// Prunes whatever the sync didn't see and saves. Throws without pruning when the
+    /// Prunes what the sync asked the server for and didn't see, and saves. Throws without pruning when the
     /// server listed no artists and no albums but this device has some.
     func finishSync() async throws
     /// Ends a sync that failed partway: keeps what already arrived and prunes nothing.
@@ -375,4 +375,12 @@ public protocol LibraryIngesting: AnyObject, Sendable {
     /// Replaces every artist's stored roles with the index's, creating artists the
     /// catalog didn't list (a composer-only credit, say).
     func applyArtistRoles(_ index: ArtistRoleIndex) async throws
+
+    /// `remoteIds` is everything the server has on an album: other songs stored for it are
+    /// gone from there. Downloaded ones stay.
+    func removeSongs(ofAlbum albumId: String, except remoteIds: Set<String>) async throws
+    /// The same for the whole library.
+    func removeSongs(except remoteIds: Set<String>) async throws
+    /// `remoteIds` is every episode of a podcast that can be played.
+    func removeEpisodes(ofPodcast podcastId: String, except remoteIds: Set<String>) async throws
 }

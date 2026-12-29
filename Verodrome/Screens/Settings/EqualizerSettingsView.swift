@@ -8,7 +8,7 @@ struct EqualizerSettingsView: View {
             Section { EqualizerView().listRowInsets(EdgeInsets()) }
             Section {
                 Button("Reset Bands") {
-                    player.equalizerBands = Array(repeating: 0, count: player.equalizerBands.count)
+                    player.resetEqualizerBands()
                 }
             }
         }

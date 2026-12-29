@@ -9,6 +9,7 @@ final class DownloadedShuffleSessionTests: XCTestCase {
     private var account: Account!
 
     override func setUpWithError() throws {
+        useIdsWithoutAccounts()
         storage = PersistentStorage(inMemory: true)
         repository = LibraryRepository(storage: storage)
         account = try repository.getOrCreateAccount(

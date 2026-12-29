@@ -267,4 +267,142 @@ final class DownloadManagerTests: XCTestCase {
 
         XCTAssertEqual(provider.started, [], "already-cached lossy original must not start a transfer")
     }
+
+    // MARK: - Leaving Wi-Fi
+
+    /// The gate used to be checked only as a download was asked for, so the rest of an album
+    /// queued at home went out over cellular.
+    func testLeavingWiFiPutsQueuedAndRunningDownloadsOnHold() async {
+        let ids = (0..<10).map { "s\($0)" }
+        let provider = HeldURLProvider()
+        let manager = DownloadManager(urlProvider: provider, cache: EmptyCache())
+        await manager.setNetworkPolicy(wifiOnlyAutomatic: true, isUnmetered: true)
+        for id in ids { await manager.enqueue(playableId: id, kind: .song, reason: .userDownload) }
+        await waitUntil("the first ones to start") { provider.started.count == 4 }
+
+        await manager.setNetworkPolicy(wifiOnlyAutomatic: true, isUnmetered: false)
+        provider.release()
+        try? await Task.sleep(nanoseconds: 200_000_000)
+
+        XCTAssertEqual(provider.started.count, 4, "nothing may start on cellular")
+        let held = await manager.deferredIds
+        XCTAssertEqual(held.sorted(), ids)
+        for id in ids {
+            XCTAssertEqual(DownloadCenter.shared.status(for: id, isDownloaded: false), .waiting, id)
+        }
+
+        await manager.setNetworkPolicy(wifiOnlyAutomatic: true, isUnmetered: true)
+        await waitUntil("all of them to start again") { provider.started.count == 14 }
+        XCTAssertEqual(Set(provider.started.dropFirst(4)), Set(ids))
+    }
+
+    func testDownloadNowAndPrefetchGoOnAfterLeavingWiFi() async {
+        let provider = HeldURLProvider()
+        let manager = DownloadManager(urlProvider: provider, cache: EmptyCache())
+        await manager.setNetworkPolicy(wifiOnlyAutomatic: true, isUnmetered: true)
+        await manager.enqueue(playableId: "now", kind: .song, reason: .userDownload, force: true)
+        await manager.enqueue(playableId: "next", kind: .song, reason: .queuePrefetch)
+        await waitUntil("both to start") { provider.started.count == 2 }
+
+        await manager.setNetworkPolicy(wifiOnlyAutomatic: true, isUnmetered: false)
+
+        let held = await manager.deferredIds
+        XCTAssertEqual(held, [])
+        provider.release()
+        // The provider fails once released, which only a download still running reports.
+        await waitUntil("the forced one to end by itself") { DownloadCenter.shared.failedIds == ["now"] }
+    }
+
+    // MARK: - With files
+
+    /// Hands out an address `CachingStreamSourceTests.StubProtocol` answers.
+    private final class StubURLProvider: StreamURLProviding {
+        static let url = URL(string: "https://stub.test/download")!
+        func downloadURL(forPlayableId id: String, maxBitrate: Int?, format: StreamFormat) async throws -> URL { Self.url }
+        func streamURL(forPlayableId id: String, maxBitrate: Int?, format: StreamFormat) async throws -> URL { Self.url }
+        func artworkURL(forArtId artId: String, kind: ArtworkKind, size: Int?) async throws -> URL { Self.url }
+    }
+
+    private func serveFiles(chunkDelay: TimeInterval = 0) {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [CachingStreamSourceTests.StubProtocol.self]
+        ProgressDownloadSession.sessionConfiguration = configuration
+        CachingStreamSourceTests.StubProtocol.responses[StubURLProvider.url] = .init(
+            body: Data(repeating: 1, count: 40_000), chunkDelay: chunkDelay
+        )
+        addTeardownBlock {
+            ProgressDownloadSession.sessionConfiguration = .default
+            CachingStreamSourceTests.StubProtocol.responses = [:]
+        }
+    }
+
+    /// The player fetches the song anyway, so that file is the download. The wait for Wi-Fi
+    /// used to be forgotten and the song never kept.
+    func testPlayingASongThatWaitsForWiFiDownloadsIt() async throws {
+        serveFiles()
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("dl-wait-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let cache = FilePlayableCache(root: root)
+        let manager = DownloadManager(urlProvider: StubURLProvider(), cache: cache, contentTypeProvider: { _, _ in "audio/mpeg" })
+        await manager.setNetworkPolicy(wifiOnlyAutomatic: true, isUnmetered: false)
+        await manager.enqueue(playableId: "a", kind: .song, reason: .userDownload)
+
+        await manager.enqueue(playableId: "a", kind: .song, reason: .queuePrefetch)
+
+        await waitUntil("the file") { DownloadCenter.shared.completedIds == ["a"] }
+        XCTAssertEqual(cache.cacheReason(forPlayableId: "a", kind: .song), .userDownload)
+        let held = await manager.deferredIds
+        XCTAssertEqual(held, [])
+    }
+
+    func testOfflineModeStopsDownloadsUntilItIsTurnedOff() async {
+        let provider = HeldURLProvider()
+        let manager = DownloadManager(urlProvider: provider, cache: EmptyCache(), isOffline: true)
+        await manager.setNetworkPolicy(wifiOnlyAutomatic: false, isUnmetered: true)
+        await manager.enqueue(playableId: "a", kind: .song, reason: .userDownload)
+        XCTAssertEqual(provider.started, [])
+
+        await manager.setOffline(false)
+        await manager.enqueue(playableId: "a", kind: .song, reason: .userDownload)
+        await waitUntil("the download to start") { provider.started == ["a"] }
+
+        await manager.setOffline(true)
+        provider.release()
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertTrue(DownloadCenter.shared.workingIds.isEmpty)
+        XCTAssertTrue(DownloadCenter.shared.failedIds.isEmpty, "stopping isn't failing")
+    }
+
+    /// A session holds on to its delegate until it is invalidated, so each download used to
+    /// stay in memory for good.
+    func testAFinishedDownloadLetsGoOfItsSession() async throws {
+        serveFiles()
+        weak var session: ProgressDownloadSession?
+        do {
+            let download = ProgressDownloadSession()
+            session = download
+            let result = try await TranscodeDownload.fetch(
+                id: "a", maxBitrate: nil, format: .original, from: StubURLProvider(), session: download
+            )
+            try FileManager.default.removeItem(at: result.file)
+        }
+        await waitUntil("the session to be freed") { session == nil }
+    }
+
+    /// The end of a transfer and a cancel can meet. Both used to answer the caller, which is a
+    /// crash, so finishing this test is what it checks.
+    func testCancellingAsADownloadEndsAnswersOnce() async {
+        serveFiles()
+        await withTaskGroup(of: Void.self) { group in
+            for round in 0..<400 {
+                group.addTask {
+                    let session = ProgressDownloadSession()
+                    DispatchQueue.global().asyncAfter(deadline: .now() + .microseconds(round * 25)) { session.cancel() }
+                    if let file = try? await session.download(from: StubURLProvider.url, onProgress: { _ in }) {
+                        try? FileManager.default.removeItem(at: file)
+                    }
+                }
+            }
+        }
+    }
 }

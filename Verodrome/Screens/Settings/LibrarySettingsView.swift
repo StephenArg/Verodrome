@@ -6,6 +6,8 @@ struct LibrarySettingsView: View {
     @EnvironmentObject private var librarySync: LibrarySyncCoordinator
     @State private var isSyncing = false
     @State private var duplicateMessage: String?
+    @State private var syncError: String?
+    @EnvironmentObject private var account: AccountStore
 
     var body: some View {
         Form {
@@ -19,6 +21,9 @@ struct LibrarySettingsView: View {
                     .onChange(of: settings.showLibrarySyncProgressOnHome) { _, _ in
                         settings.save()
                     }
+                if let syncError, !librarySync.isSyncing {
+                    Text("Sync failed: \(syncError)").font(.caption).foregroundStyle(.red)
+                }
                 // Covers the background sync too, which holds the same lock and is what
                 // disables the button — without this it looked like nothing was happening.
                 if librarySync.isSyncing {
@@ -26,6 +31,19 @@ struct LibrarySettingsView: View {
                         progressText: librarySync.syncProgressText,
                         fraction: librarySync.syncFraction
                     )
+                }
+            }
+
+            if account.allAccounts().count > 1 {
+                Section {
+                    Toggle("Merge Libraries", isOn: Binding(
+                        get: { settings.mergesAccounts },
+                        set: { merges in Task { await VerodromeKit.shared.setMergesAccounts(merges) } }
+                    ))
+                } header: {
+                    Text("Accounts")
+                } footer: {
+                    Text("Shows the songs, albums, artists and playlists of all your accounts together. When this is off, you see only the library of the account you've switched to.")
                 }
             }
 
@@ -49,9 +67,15 @@ struct LibrarySettingsView: View {
 
     private func syncNow() {
         isSyncing = true
+        syncError = nil
         Task {
-            try? await librarySync.syncLibrary()
-            settings.isLibrarySynced = true
+            do {
+                try await librarySync.syncLibrary()
+            } catch is CancellationError {
+                // The account was switched meanwhile.
+            } catch {
+                syncError = error.localizedDescription
+            }
             isSyncing = false
         }
     }

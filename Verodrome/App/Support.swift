@@ -14,6 +14,28 @@ enum Support {
     static let chat = MaintainerChat(server: chatServer)
 }
 
+/// Starts the library for something other than the app's own window: Siri, a shortcut or the
+/// Watch, any of which can launch the app in the background.
+@MainActor
+enum LibraryStartup {
+    /// Waits until the library and player exist. The rest of start-up, which includes a round
+    /// trip to the server, carries on without holding up the caller.
+    static func ensureStarted() async {
+        let kit = VerodromeKit.shared
+        guard !kit.isInitialized else { return }
+        // The app's own launch task does this before `initialize()`. When this request is
+        // what launched the app there is no launch task, so do it here. If the launch task
+        // is already running, `initialize()` joins it.
+        PersistentStorage.shared.configureMainContext()
+        Task { await kit.initialize() }
+        // `initialize()` sets `isInitialized` before its server round trip.
+        let deadline = Date.now.addingTimeInterval(20)
+        while !kit.isInitialized, Date.now < deadline {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+    }
+}
+
 /// Products and their versions. Never the server's address or a username.
 enum AppVersions {
     static var app: String { info("CFBundleShortVersionString") }
@@ -47,4 +69,28 @@ extension MaintainerChat.Failure {
 
 extension Error {
     var chatFailure: MaintainerChat.Failure { self as? MaintainerChat.Failure ?? .server }
+}
+
+/// Names the account a playlist belongs to while several accounts' playlists are listed
+/// together.
+struct AccountLabels: Sendable {
+    private let names: [String: String]
+
+    @MainActor static var current: AccountLabels {
+        guard LibraryScope.shared.isMerged else { return AccountLabels(names: [:]) }
+        let accounts = AccountStore.shared.allAccounts().map(\.info)
+        let names = accounts.map { info in
+            let isShared = accounts.contains { $0.key != info.key && $0.username == info.username }
+            let host = URL(string: info.serverURL)?.host ?? info.serverURL
+            return (info.key.storageKey, isShared ? "\(info.username) on \(host)" : info.username)
+        }
+        return AccountLabels(names: Dictionary(names, uniquingKeysWith: { first, _ in first }))
+    }
+
+    func name(ofAccount account: String) -> String? { names[account] }
+
+    func subtitle(_ text: String, account: String?) -> String {
+        guard let account, let name = names[account] else { return text }
+        return "\(text) · \(name)"
+    }
 }

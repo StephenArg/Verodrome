@@ -79,12 +79,7 @@ struct SongsView: View {
         .navigationDestination(item: $selectedAlbumId) { AlbumDetailView(albumID: $0) }
         .navigationDestination(item: $selectedArtistId) { ArtistDetailView(artistID: $0) }
         .sheet(item: $playlistTarget) { song in
-            PlaylistSelectorView { playlist in
-                Task {
-                    try? await LibraryActions.shared.addSongs([song], to: playlist)
-                    ActionToast.addedToPlaylist(playlist.name)
-                }
-            }
+            PlaylistSelectorView(songs: [song])
         }
         .debouncedSearch(text: $searchText) { newValue in
             debouncedSearch = newValue
@@ -131,7 +126,7 @@ struct SongsView: View {
     private func songContextMenu(for item: LibrarySongRowSnapshot) -> UIMenu? {
         let song = resolveSong(compoundRemoteId: item.id)
         let status = downloadCenter.status(
-            for: item.remoteId,
+            for: item.songId,
             isDownloaded: song?.isDownloadedLocally ?? false
         )
 

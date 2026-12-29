@@ -55,7 +55,7 @@ public final class PlaylistMembershipIndex: ObservableObject {
 
     // MARK: - Lookup
 
-    /// Remote ids of the playlists containing `songId`.
+    /// Ids (`Playlist.scopedId`) of the playlists containing a song (`Song.playableId`).
     public func playlistIds(forSongId songId: String) -> Set<String> {
         rebuildIfNeeded()
         return index[songId] ?? []
@@ -70,6 +70,11 @@ public final class PlaylistMembershipIndex: ObservableObject {
         rebuildIfNeeded()
         return index[songId]?.contains(playlistId) ?? false
     }
+
+    /// When each account's playlist catalog was last pulled by `refresh(forAccount:)`. Adding
+    /// a run of songs means calling it once per track, and every pull re-ingests the catalog.
+    private var lastCatalogRefresh: [String: Date] = [:]
+    private static let catalogRefreshInterval: TimeInterval = 30
 
     // MARK: - Maintenance
 
@@ -167,6 +172,71 @@ public final class PlaylistMembershipIndex: ObservableObject {
         scheduleRebuild(after: 0)
     }
 
+    /// Refreshes the account's playlist catalog, then fills in the track lists of playlists
+    /// that have never been opened. For a list to add a song from.
+    ///
+    /// No backend can be asked which playlists hold a given song, so the answer has to be
+    /// assembled from each playlist's contents — and `getPlaylists` returns metadata only.
+    /// Limiting the pass to playlists with no local items keeps this to roughly the first
+    /// time such a list is opened rather than a fan-out on every appearance.
+    public func refresh(forAccount key: String?) async {
+        let kit = VerodromeKit.shared
+        guard let key, let session = kit.session(forAccount: key),
+              let syncer = try? await kit.ensureLibrarySyncer(forAccount: key),
+              let account = kit.libraryAccount(of: session),
+              let storage = kit.storage else { return }
+
+        if lastCatalogRefresh[key].map({ Date().timeIntervalSince($0) >= Self.catalogRefreshInterval }) ?? true,
+           let remoteIds = try? await syncer.syncPlaylistCatalog() {
+            lastCatalogRefresh[key] = Date()
+            _ = try? LibraryPruner.prunePlaylists(
+                account: account,
+                keepingRemoteIds: Set(remoteIds),
+                context: storage.mainContext
+            )
+        }
+
+        // Read on a fresh background context: the sync above may have added playlists the
+        // main one hasn't picked up yet, and those are precisely the ones with nothing
+        // cached. Off the main thread because asking a playlist whether it has items loads
+        // its whole track list.
+        let container = storage.container
+        let unsynced = await Task.detached(priority: .utility) {
+            Self.playlistsWithoutLocalItems(container: container, accountKey: key)
+        }.value
+        guard !unsynced.isEmpty else { return }
+
+        await withTaskGroup(of: Void.self) { group in
+            var next = unsynced.makeIterator()
+            var running = 0
+            let maxConcurrent = 4
+
+            while running < maxConcurrent, let id = next.next() {
+                group.addTask { try? await syncer.syncPlaylistDown(id: id) }
+                running += 1
+            }
+            while await group.next() != nil {
+                guard !Task.isCancelled, let id = next.next() else { continue }
+                group.addTask { try? await syncer.syncPlaylistDown(id: id) }
+            }
+        }
+        invalidate()
+    }
+
+    private nonisolated static func playlistsWithoutLocalItems(
+        container: ModelContainer,
+        accountKey: String
+    ) -> [String] {
+        let context = ModelContext(container)
+        let descriptor = FetchDescriptor<Playlist>(
+            predicate: #Predicate { $0.isEditable && !$0.isSmart && $0.songCount > 0 }
+        )
+        let playlists = (try? context.fetch(descriptor)) ?? []
+        return playlists
+            .filter { $0.accountKey == accountKey && $0.items.isEmpty }
+            .map(\.remoteId)
+    }
+
     /// Starts a rebuild if the mapping is stale and none is under way. Never blocks.
     public func rebuildIfNeeded() {
         guard isStale else { return }
@@ -191,12 +261,13 @@ public final class PlaylistMembershipIndex: ObservableObject {
             // rather than caching an empty answer lets the next read try again once the kit
             // has finished launching.
             guard let container = VerodromeKit.shared.storage?.container,
-                  let accountKey = AccountStore.shared.activeAccountKey()?.storageKey else { return }
+                  AccountStore.shared.activeAccountKey() != nil else { return }
+            let filter = LibraryScope.current
             let rejected = LibraryActions.shared.playlistsRejectedByServer
             let startedAt = generation
 
             let built = await Task.detached(priority: .userInitiated) {
-                Self.build(container: container, accountKey: accountKey, rejected: rejected)
+                Self.build(container: container, filter: filter, rejected: rejected)
             }.value
             guard var built else { return }
 
@@ -224,7 +295,7 @@ public final class PlaylistMembershipIndex: ObservableObject {
     /// to be stale and simply reads what is committed.
     private nonisolated static func build(
         container: ModelContainer,
-        accountKey: String,
+        filter: LibraryFilter,
         rejected: Set<String>
     ) -> [String: Set<String>]? {
         let context = ModelContext(container)
@@ -236,13 +307,14 @@ public final class PlaylistMembershipIndex: ObservableObject {
         guard let items = try? context.fetch(descriptor) else { return nil }
         var index: [String: Set<String>] = [:]
         for item in items {
-            guard let songId = item.song?.remoteId,
+            guard let songId = item.song?.playableId,
                   let playlist = item.playlist,
                   playlist.isEditable,
-                  !rejected.contains(playlist.remoteId),
-                  playlist.account?.compoundKey == accountKey
+                  filter.includesAccount(of: playlist.compoundRemoteId)
             else { continue }
-            index[songId, default: []].insert(playlist.remoteId)
+            let playlistId = playlist.scopedId
+            guard !rejected.contains(playlistId) else { continue }
+            index[songId, default: []].insert(playlistId)
         }
         return index
     }

@@ -303,10 +303,8 @@ public final class PlayerFacadeImpl: ObservableObject, PlayerFacade {
 
     public func pause() {
         endIntervalHold()
-        if isPlaying {
-            audioPlayer.toggle()
-            isPlaying = audioPlayer.backend.isPlaying
-        }
+        audioPlayer.pause()
+        isPlaying = audioPlayer.backend.isPlaying
     }
 
     public func replaceQueue(with items: [QueueItem], startAt: Int) {
@@ -512,6 +510,7 @@ public final class PlayerFacadeImpl: ObservableObject, PlayerFacade {
         audioPlayer.clearQueue()
         lastPersistedPosition = 0
         refreshPublished()
+        nowPlayingHandler?.clear()
     }
     public func toggleShuffle() {
         guard canShuffleQueue else { return }
@@ -593,6 +592,9 @@ public final class PlayerFacadeImpl: ObservableObject, PlayerFacade {
     /// playback events the published state normally follows.
     public func syncPublishedState() {
         refreshPublished()
+        // Signed out or on to another account: the lock screen would go on showing a song
+        // that can't be played any more.
+        if queue.isEmpty { nowPlayingHandler?.clear() }
     }
 
     private var lastArtworkLoadedItemId: String?

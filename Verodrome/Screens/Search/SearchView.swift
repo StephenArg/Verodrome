@@ -175,13 +175,7 @@ struct SearchView: View {
         .navigationDestination(item: $selectedAlbumId) { AlbumDetailView(albumID: $0) }
         .navigationDestination(item: $selectedPlaylistId) { PlaylistDetailView(playlistID: $0) }
         .sheet(isPresented: $showPlaylistSelector) {
-            PlaylistSelectorView { playlist in
-                let songs = playlistSongs
-                Task {
-                    try? await LibraryActions.shared.addSongs(songs, to: playlist)
-                    ActionToast.addedToPlaylist(playlist.name)
-                }
-            }
+            PlaylistSelectorView(songs: playlistSongs)
         }
         .task(id: debouncedSearch) {
             await reload()
@@ -194,13 +188,15 @@ struct SearchView: View {
                 await reload()
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: .verodromePerformSearch)) { note in
-            if let query = note.userInfo?["query"] as? String {
-                searchText = query
-                debouncedSearch = query
-                history.add(query)
-                Task { await runRemoteSearch(for: query) }
-            }
+        // Also when this screen has only now been made, by the link that asks for it.
+        .onChange(of: router.searchRequest, initial: true) { _, query in
+            guard let query else { return }
+            router.searchRequest = nil
+            guard !query.isEmpty else { return }
+            searchText = query
+            debouncedSearch = query
+            history.add(query)
+            Task { await runRemoteSearch(for: query) }
         }
     }
 
@@ -232,36 +228,49 @@ struct SearchView: View {
     }
 
     private static func fetch(searchText: String, hideExplicit: Bool) async -> (artists: [LibraryRowSnapshot], albums: [LibraryRowSnapshot], songs: [LibraryRowSnapshot], playlists: [LibraryRowSnapshot]) {
+        // Accepting a suggestion from the keyboard leaves a space at the end.
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return ([], [], [], []) }
         do {
             return try await PersistentStorage.shared.backgroundActor.perform { context in
-                let artists = try context.fetch(FetchDescriptor<Artist>(sortBy: [SortDescriptor(\Artist.name)]))
-                    .filter { $0.name.localizedCaseInsensitiveContains(searchText) }
-                    .map { LibraryRowSnapshot(id: $0.compoundRemoteId, sectionKey: $0.name.sectionInitial, title: $0.name, subtitle: "Artist", artworkToken: $0.artworkToken, symbol: "person.fill") }
+                let filter = LibraryScope.current
+                let foundArtists = try filter.fetch(FetchDescriptor<Artist>(sortBy: [SortDescriptor(\Artist.sortName)]), in: context)
+                    .filter { $0.name.localizedStandardContains(query) }
+                let artists = filter.groupedByName(foundArtists, name: \.sortName).map { artists in
+                    LibraryRowSnapshot(
+                        id: artists[0].compoundRemoteId,
+                        sectionKey: artists[0].name.sectionInitial,
+                        title: artists[0].name,
+                        subtitle: "Artist",
+                        artworkToken: artists.lazy.compactMap(\.coverID).first,
+                        symbol: "person.fill"
+                    )
+                }
 
-                let albums = try context.fetch(FetchDescriptor<Album>(sortBy: [SortDescriptor(\Album.title)]))
+                let albums = try filter.fetch(FetchDescriptor<Album>(sortBy: [SortDescriptor(\Album.sortTitle)]), in: context)
                     .filter {
-                        $0.title.localizedCaseInsensitiveContains(searchText)
-                            || $0.displayArtist.localizedCaseInsensitiveContains(searchText)
+                        $0.title.localizedStandardContains(query)
+                            || $0.displayArtist.localizedStandardContains(query)
                     }
                     .map { album -> LibraryRowSnapshot in
-                        let songs = album.songs
+                        let songs = album.songs.listed
                         return LibraryRowSnapshot(
                             id: album.compoundRemoteId,
                             sectionKey: album.title.sectionInitial,
                             title: album.title,
                             subtitle: album.displayArtist,
-                            artworkToken: album.artworkToken,
+                            artworkToken: album.coverID,
                             isExplicit: album.hasExplicitTrack,
-                            songRemoteIds: songs.map(\.remoteId),
-                            downloadedSongIds: Set(songs.compactMap { $0.relFilePath != nil ? $0.remoteId : nil }),
+                            songIds: songs.map(\.playableId),
+                            downloadedSongIds: Set(songs.compactMap { $0.relFilePath != nil ? $0.playableId : nil }),
                             trackTotal: max(album.trackCount, songs.count)
                         )
                     }
 
-                let songs = try context.fetch(FetchDescriptor<Song>(sortBy: [SortDescriptor(\Song.title)]))
+                let songs = try filter.fetch(FetchDescriptor<Song>(sortBy: [SortDescriptor(\Song.sortTitle)]), in: context)
                     .filter {
-                        $0.title.localizedCaseInsensitiveContains(searchText)
-                            || $0.displayArtist.localizedCaseInsensitiveContains(searchText)
+                        $0.title.localizedStandardContains(query)
+                            || $0.displayArtist.localizedStandardContains(query)
                     }
                     .filter { !hideExplicit || !$0.isLyricsExplicit }
                     .map {
@@ -270,15 +279,15 @@ struct SearchView: View {
                             sectionKey: $0.title.sectionInitial,
                             title: $0.title,
                             subtitle: $0.displayArtist,
-                            artworkToken: $0.displayArtworkToken,
+                            artworkToken: $0.displayCoverID,
                             isExplicit: $0.isLyricsExplicit,
-                            playableId: $0.remoteId
+                            playableId: $0.playableId
                         )
                     }
 
-                let playlists = try context.fetch(FetchDescriptor<Playlist>(sortBy: [SortDescriptor(\Playlist.name)]))
-                    .filter { $0.name.localizedCaseInsensitiveContains(searchText) }
-                    .map { LibraryRowSnapshot(id: $0.compoundRemoteId, sectionKey: $0.name.sectionInitial, title: $0.name, subtitle: "Playlist", artworkToken: $0.artworkToken, symbol: "music.note.house.fill") }
+                let playlists = try filter.fetch(FetchDescriptor<Playlist>(sortBy: [SortDescriptor(\Playlist.sortName)]), in: context)
+                    .filter { $0.name.localizedStandardContains(query) }
+                    .map { LibraryRowSnapshot(id: $0.compoundRemoteId, sectionKey: $0.name.sectionInitial, title: $0.name, subtitle: "Playlist", artworkToken: $0.displayCoverID, symbol: "music.note.house.fill") }
 
                 return (artists, albums, songs, playlists)
             }
@@ -289,7 +298,7 @@ struct SearchView: View {
 
     private func albumDownloadStatus(for row: LibraryRowSnapshot) -> DownloadStatus {
         SongsDownloadSummary(
-            songRemoteIds: row.songRemoteIds,
+            songIds: row.songIds,
             downloadedIds: row.downloadedSongIds,
             trackTotal: row.trackTotal,
             center: downloadCenter
@@ -321,9 +330,10 @@ struct SearchView: View {
                 subject: ShareSubject(
                     resourceType: .artist,
                     resourceIds: [artist.remoteId],
+                    accountKey: artist.accountKey,
                     title: artist.name,
                     subtitle: "\(max(artist.albumCount, artist.albums.count)) albums · \(max(artist.songCount, artist.songs.count)) songs",
-                    artwork: (artist.artworkToken ?? artist.albums.first?.artworkToken)
+                    artwork: (artist.coverID ?? artist.albums.first?.coverID)
                         .map { ArtworkRef(id: $0, kind: .artist) }
                 )
             )
@@ -334,7 +344,7 @@ struct SearchView: View {
     private func albumContextMenu(for row: LibraryRowSnapshot) -> some View {
         let album = resolveAlbum(compoundRemoteId: row.id)
         let summary = SongsDownloadSummary(
-            songRemoteIds: row.songRemoteIds,
+            songIds: row.songIds,
             downloadedIds: row.downloadedSongIds,
             trackTotal: row.trackTotal,
             center: downloadCenter
@@ -342,11 +352,7 @@ struct SearchView: View {
 
         Button {
             guard let album else { return }
-            Task {
-                let liking = !album.isFavorite
-                try? await LibraryActions.shared.toggleFavorite(album: album)
-                ActionToast.songLiked(liking)
-            }
+            Task { await ActionToast.toggleFavorite(album: album) }
         } label: {
             Label(
                 album?.isFavorite == true ? "Unlike" : "Like",
@@ -411,30 +417,31 @@ struct SearchView: View {
             ShareSubject(
                 resourceType: .album,
                 resourceIds: [album.remoteId],
+                accountKey: album.accountKey,
                 title: album.title,
                 subtitle: album.artistName ?? "Unknown Artist",
-                artwork: album.artworkToken.map { ArtworkRef(id: $0, kind: .album) }
+                artwork: album.coverID.map { ArtworkRef(id: $0, kind: .album) }
             )
         )
     }
 
     private func addAlbumToQueue(_ album: Album) async {
-        let songs = await ensureSongs(for: album)
+        let songs = await CollectionSongs.songs(of: album)
         guard !songs.isEmpty else { return }
         player.addToQueueTemporarily(
-            songs.map { QueueItem.from($0, albumArtworkId: album.artworkToken) }
+            songs.map { QueueItem.from($0, albumArtworkId: album.coverID) }
         )
     }
 
     private func presentPlaylistSelector(for album: Album) async {
-        let songs = await ensureSongs(for: album)
+        let songs = await CollectionSongs.songs(of: album)
         guard !songs.isEmpty else { return }
         playlistSongs = songs
         showPlaylistSelector = true
     }
 
     private func toggleAlbumDownload(_ album: Album, summary: SongsDownloadSummary) async {
-        let songs = await ensureSongs(for: album)
+        let songs = await CollectionSongs.songs(of: album)
         guard !songs.isEmpty else { return }
         if summary.isWorking || summary.isWaiting {
             await LibraryActions.shared.cancelDownloads(songs: songs)
@@ -442,21 +449,6 @@ struct SearchView: View {
             await LibraryActions.shared.removeDownloads(songs: songs)
         } else {
             await LibraryActions.shared.downloadRemaining(songs: songs)
-        }
-    }
-
-    private func ensureSongs(for album: Album) async -> [Song] {
-        var songs = sortedSongs(for: album)
-        if songs.isEmpty {
-            try? await VerodromeKit.shared.ensureActiveLibrarySyncer()?.sync(albumId: album.remoteId)
-            songs = sortedSongs(for: album)
-        }
-        return songs
-    }
-
-    private func sortedSongs(for album: Album) -> [Song] {
-        album.songs.sorted {
-            ($0.disc ?? 0, $0.track ?? 0) < ($1.disc ?? 0, $1.track ?? 0)
         }
     }
 
@@ -516,9 +508,23 @@ struct SearchView: View {
         isRemoteSearching = true
         defer { isRemoteSearching = false }
 
-        guard let syncer = try? await VerodromeKit.shared.ensureActiveLibrarySyncer(),
-              let repository = VerodromeKit.shared.repository(),
-              let account = try? VerodromeKit.shared.activeAccount() else {
+        let catalog = LibraryScope.current.catalog
+        for session in VerodromeKit.shared.visibleSessions
+        where catalog.isEmpty || catalog.contains(session.accountKey) {
+            await searchServer(of: session, for: trimmed)
+        }
+        history.add(trimmed)
+        await reload()
+    }
+
+    /// Files what the account's server finds in its library, where the search above then
+    /// comes across it.
+    @MainActor
+    private func searchServer(of session: AccountSession, for trimmed: String) async {
+        let kit = VerodromeKit.shared
+        guard let syncer = try? await kit.ensureLibrarySyncer(forAccount: session.accountKey),
+              let repository = kit.repository(),
+              let account = kit.libraryAccount(of: session) else {
             return
         }
 
@@ -549,8 +555,6 @@ struct SearchView: View {
         try? repository.save()
         let total = artistsResult.count + albumsResult.count + songsResult.count
         _ = try? repository.recordSearchHistory(account: account, query: trimmed, resultCount: total)
-        history.add(trimmed)
-        await reload()
     }
 }
 

@@ -93,7 +93,7 @@ final class ShuffleAllCoordinator: ObservableObject {
 
     @discardableResult
     func shuffleAll() async -> Bool {
-        guard let session = makeSession(downloadedOnly: false) else { return false }
+        guard let session = ShuffleAll.makeSession(downloadedOnly: false) else { return false }
         return await start(session, downloadedOnly: false)
     }
 
@@ -102,33 +102,8 @@ final class ShuffleAllCoordinator: ObservableObject {
     /// device downloaded, and this has to work with no network at all.
     @discardableResult
     func shuffleDownloaded() async -> Bool {
-        guard let session = makeSession(downloadedOnly: true) else { return false }
+        guard let session = ShuffleAll.makeSession(downloadedOnly: true) else { return false }
         return await start(session, downloadedOnly: true)
-    }
-
-    /// A walk over the whole library or over what's on disk. Nil when the backend has
-    /// no random endpoint to walk.
-    /// - Parameter excluding: Track ids the walk should never hand out.
-    private func makeSession(
-        downloadedOnly: Bool,
-        excluding: Set<String> = []
-    ) -> (any ShuffleBatchSession)? {
-        let hideExplicit = SettingsStore.shared.hideExplicitSongs
-        if downloadedOnly {
-            return DownloadedShuffleSession(hideExplicit: hideExplicit, excluding: excluding)
-        }
-        guard let provider = VerodromeKit.shared.activeLibrarySyncer as? (any RandomSongProviding) else {
-            return nil
-        }
-        return ShuffleAllSession(
-            provider: provider,
-            resolver: LocalLibrarySongResolver(
-                accountKey: AccountStore.shared.activeAccountKey()?.storageKey
-            ),
-            ingestor: VerodromeKit.shared.activeLibraryIngester,
-            hideExplicit: hideExplicit,
-            excluding: excluding
-        )
     }
 
     /// Fresh Shuffle All batch for the locked control: same pool as the walk already
@@ -150,6 +125,7 @@ final class ShuffleAllCoordinator: ObservableObject {
         // Clearing it here hid the control for the length of the fetch. The walk being
         // replaced only has to stop topping up behind that fetch.
         let interrupted = self.session
+        let generation = player.contextGeneration
         self.session = nil
         isToppingUp = false
 
@@ -165,6 +141,8 @@ final class ShuffleAllCoordinator: ObservableObject {
             resumeWalk(interrupted)
             return false
         }
+        // The batch can take seconds. Something played meanwhile is the newer choice.
+        guard player.contextGeneration == generation else { return true }
 
         // Replaces whatever was playing, the current track included. The batch already
         // arrives in random order, so start at the top with shuffle off: letting shuffle
@@ -204,7 +182,7 @@ final class ShuffleAllCoordinator: ObservableObject {
         generationAtBegin = nil
         seedEntryId = nil
         shuffleAllIsDownloaded = downloadedOnly
-        session = makeSession(
+        session = ShuffleAll.makeSession(
             downloadedOnly: downloadedOnly,
             excluding: Set(player.queue.map(\.playableId))
         )

@@ -7,6 +7,23 @@ public protocol ArtworkURLProviding: AnyObject, Sendable {
 
 extension BackendURLProvider: ArtworkURLProviding {}
 
+/// Keeps to the Download Artwork setting: without an address, a cover that isn't on this
+/// device can't be fetched.
+final class PermittedArtworkURLs: ArtworkURLProviding {
+    private let provider: any ArtworkURLProviding
+    private let isAllowed: @MainActor @Sendable () -> Bool
+
+    init(_ provider: any ArtworkURLProviding, isAllowed: @escaping @MainActor @Sendable () -> Bool) {
+        self.provider = provider
+        self.isAllowed = isAllowed
+    }
+
+    func artworkURL(forArtId artId: String, kind: ArtworkKind, size: Int?) async throws -> URL {
+        guard await isAllowed() else { throw BackendError.unsupported }
+        return try await provider.artworkURL(forArtId: artId, kind: kind, size: size)
+    }
+}
+
 /// Downloads and resolves artwork tokens to local file URLs (or remote URLs as fallback).
 /// Cache keys include requested pixel size so thumbnails never poison player/detail art.
 public actor ArtworkDownloadManager: ArtworkPrefetching {
@@ -275,6 +292,8 @@ public actor ArtworkDownloadManager: ArtworkPrefetching {
             // placeholder in the cache forever.
             let policy = CachePolicy.parse(from: response)
             if !policy.noStore {
+                // Read first, or saving this one would replace all that is known of the rest.
+                loadArtMetaIfNeeded()
                 let dest = fileURL(for: artId, size: size)
                 try? data.write(to: dest, options: .atomic)
                 noteStored(artId: artId, size: size, at: dest)

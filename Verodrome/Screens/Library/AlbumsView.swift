@@ -74,13 +74,7 @@ struct AlbumsView: View {
             AlbumDetailView(albumID: id)
         }
         .sheet(isPresented: $showPlaylistSelector) {
-            PlaylistSelectorView { playlist in
-                let songs = playlistSongs
-                Task {
-                    try? await LibraryActions.shared.addSongs(songs, to: playlist)
-                    ActionToast.addedToPlaylist(playlist.name)
-                }
-            }
+            PlaylistSelectorView(songs: playlistSongs)
         }
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
@@ -113,7 +107,7 @@ struct AlbumsView: View {
     private func albumContextMenu(for item: LibraryRowSnapshot) -> UIMenu? {
         let album = resolveAlbum(compoundRemoteId: item.id)
         let summary = SongsDownloadSummary(
-            songRemoteIds: item.songRemoteIds,
+            songIds: item.songIds,
             downloadedIds: item.downloadedSongIds,
             trackTotal: item.trackTotal,
             center: downloadCenter
@@ -126,11 +120,7 @@ struct AlbumsView: View {
             attributes: album == nil ? .disabled : []
         ) { _ in
             guard let album else { return }
-            Task {
-                let liking = !album.isFavorite
-                try? await LibraryActions.shared.toggleFavorite(album: album)
-                ActionToast.songLiked(liking)
-            }
+            Task { await ActionToast.toggleFavorite(album: album) }
         })
         primary.append(UIAction(
             title: "Add to Queue",
@@ -178,7 +168,7 @@ struct AlbumsView: View {
         let album = resolveAlbum(compoundRemoteId: snapshot.id)
         let summary = album.map { SongsDownloadSummary(album: $0, center: downloadCenter) }
             ?? SongsDownloadSummary(
-                songRemoteIds: [],
+                songIds: [],
                 downloadedIds: [],
                 trackTotal: 0,
                 center: downloadCenter
@@ -186,11 +176,7 @@ struct AlbumsView: View {
 
         Button {
             guard let album else { return }
-            Task {
-                let liking = !album.isFavorite
-                try? await LibraryActions.shared.toggleFavorite(album: album)
-                ActionToast.songLiked(liking)
-            }
+            Task { await ActionToast.toggleFavorite(album: album) }
         } label: {
             Label(
                 album?.isFavorite == true ? "Unlike" : "Like",
@@ -255,30 +241,31 @@ struct AlbumsView: View {
             ShareSubject(
                 resourceType: .album,
                 resourceIds: [album.remoteId],
+                accountKey: album.accountKey,
                 title: album.title,
                 subtitle: album.artistName ?? "Unknown Artist",
-                artwork: album.artworkToken.map { ArtworkRef(id: $0, kind: .album) }
+                artwork: album.coverID.map { ArtworkRef(id: $0, kind: .album) }
             )
         )
     }
 
     private func addAlbumToQueue(_ album: Album) async {
-        let songs = await ensureSongs(for: album)
+        let songs = await CollectionSongs.songs(of: album)
         guard !songs.isEmpty else { return }
         player.addToQueueTemporarily(
-            songs.map { QueueItem.from($0, albumArtworkId: album.artworkToken) }
+            songs.map { QueueItem.from($0, albumArtworkId: album.coverID) }
         )
     }
 
     private func presentPlaylistSelector(for album: Album) async {
-        let songs = await ensureSongs(for: album)
+        let songs = await CollectionSongs.songs(of: album)
         guard !songs.isEmpty else { return }
         playlistSongs = songs
         showPlaylistSelector = true
     }
 
     private func toggleAlbumDownload(_ album: Album, summary: SongsDownloadSummary) async {
-        let songs = await ensureSongs(for: album)
+        let songs = await CollectionSongs.songs(of: album)
         guard !songs.isEmpty else { return }
         if summary.isWorking || summary.isWaiting {
             await LibraryActions.shared.cancelDownloads(songs: songs)
@@ -286,21 +273,6 @@ struct AlbumsView: View {
             await LibraryActions.shared.removeDownloads(songs: songs)
         } else {
             await LibraryActions.shared.downloadRemaining(songs: songs)
-        }
-    }
-
-    private func ensureSongs(for album: Album) async -> [Song] {
-        var songs = sortedSongs(for: album)
-        if songs.isEmpty {
-            try? await VerodromeKit.shared.ensureActiveLibrarySyncer()?.sync(albumId: album.remoteId)
-            songs = sortedSongs(for: album)
-        }
-        return songs
-    }
-
-    private func sortedSongs(for album: Album) -> [Song] {
-        album.songs.sorted {
-            ($0.disc ?? 0, $0.track ?? 0) < ($1.disc ?? 0, $1.track ?? 0)
         }
     }
 
@@ -323,10 +295,10 @@ struct AlbumsView: View {
                     matching: predicate(for: request)
                 )
                 var snapshots = albums.map { album -> LibraryRowSnapshot in
-                    let songs = album.songs
-                    let songIds = songs.map(\.remoteId)
+                    let songs = album.songs.listed
+                    let songIds = songs.map(\.playableId)
                     let downloadedIds = Set(songs.compactMap { song -> String? in
-                        song.relFilePath != nil ? song.remoteId : nil
+                        song.relFilePath != nil ? song.playableId : nil
                     })
                     return LibraryRowSnapshot(
                         id: album.compoundRemoteId,
@@ -336,12 +308,12 @@ struct AlbumsView: View {
                         // faults the relationship once per album. `LibraryRepository`
                         // keeps the denormalized column filled.
                         subtitle: album.artistName ?? "Unknown Artist",
-                        artworkToken: album.artworkToken,
+                        artworkToken: album.coverID,
                         // Ordering by rating sorts on a value the row otherwise never
                         // shows, which reads as arbitrary without the key on screen.
                         trailingRating: request.sort == .ratingHighest ? album.rating : nil,
                         isExplicit: album.hasExplicitTrack,
-                        songRemoteIds: songIds,
+                        songIds: songIds,
                         downloadedSongIds: downloadedIds,
                         trackTotal: max(album.trackCount, songs.count)
                     )

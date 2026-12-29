@@ -26,7 +26,7 @@ struct GenreDetailView: View {
                     DetailHeader(
                         title: genre.name,
                         subtitle: headerSubtitle(for: genre),
-                        artworkURL: genre.artworkToken ?? genreAlbums.first?.artworkToken,
+                        artworkURL: genre.coverID ?? genreAlbums.first?.coverID,
                         symbol: "guitars.fill",
                         onPlay: { play(shuffle: false, genre: genre) },
                         onShuffle: { play(shuffle: true, genre: genre) }
@@ -44,7 +44,7 @@ struct GenreDetailView: View {
                                 EntityRow(
                                     title: album.title,
                                     subtitle: album.displayArtist,
-                                    artworkURL: album.artworkToken,
+                                    artworkURL: album.coverID,
                                     downloadStatus: SongsDownloadSummary(album: album, center: downloadCenter).status,
                                     isExplicit: album.hasExplicitTrack
                                 )
@@ -60,8 +60,8 @@ struct GenreDetailView: View {
                                 EntityRow(
                                     title: song.title,
                                     subtitle: song.displayArtist,
-                                    artworkURL: song.displayArtworkToken,
-                                    isPlaying: nowPlaying.currentItem?.playableId == song.remoteId,
+                                    artworkURL: song.displayCoverID,
+                                    isPlaying: nowPlaying.currentItem?.playableId == song.playableId,
                                     trailing: formatDuration(song.displayDuration),
                                     isExplicit: song.isLyricsExplicit
                                 )
@@ -86,12 +86,22 @@ struct GenreDetailView: View {
     /// Prefer stored counts (from sync/backfill) when loaded content is incomplete —
     /// songs often lack `genreName`, so the song query alone under-counts.
     private func headerSubtitle(for genre: Genre) -> String {
-        let albums = max(genre.albumCount, genreAlbums.count)
+        let genres = everywhere(genre)
+        let albums = max(genres.reduce(0) { $0 + $1.albumCount }, genreAlbums.count)
         let fromAlbumTracks = genreAlbums.reduce(0) { partial, album in
             partial + (album.trackCount > 0 ? album.trackCount : album.songs.count)
         }
-        let songs = max(genre.songCount, genreSongs.count, fromAlbumTracks)
+        let songs = max(genres.reduce(0) { $0 + $1.songCount }, genreSongs.count, fromAlbumTracks)
         return "\(albums) albums · \(songs) songs"
+    }
+
+    /// The genre as every mixed library has it.
+    private func everywhere(_ genre: Genre) -> [Genre] {
+        let filter = LibraryScope.current
+        guard filter.isMixed else { return [genre] }
+        let name = genre.name
+        let descriptor = FetchDescriptor<Genre>(predicate: #Predicate<Genre> { $0.name == name })
+        return (try? filter.fetch(descriptor, in: modelContext)) ?? [genre]
     }
 
     private func reloadGenreContent() {
@@ -114,22 +124,23 @@ struct GenreDetailView: View {
             },
             sortBy: [SortDescriptor(\Album.sortTitle)]
         )
-        genreAlbums = (try? modelContext.fetch(albumDescriptor)) ?? []
+        let filter = LibraryScope.current
+        genreAlbums = (try? filter.fetch(albumDescriptor, in: modelContext)) ?? []
 
         // Merge songs tagged with this genre and tracks on genre albums (many
         // libraries only stamp genre on the album).
         var byId: [String: Song] = [:]
-        for song in (try? modelContext.fetch(songDescriptor)) ?? [] {
+        for song in (try? filter.fetch(songDescriptor, in: modelContext)) ?? [] {
             byId[song.compoundRemoteId] = song
         }
         for album in genreAlbums {
-            for song in album.songs {
+            for song in album.songs.listed {
                 byId[song.compoundRemoteId] = song
             }
         }
         genreSongs = byId.values.sorted {
-            ($0.albumTitle ?? "", $0.disc ?? 0, $0.track ?? 0)
-                < ($1.albumTitle ?? "", $1.disc ?? 0, $1.track ?? 0)
+            ($0.albumTitle ?? "", $0.discNumber, $0.track ?? 0)
+                < ($1.albumTitle ?? "", $1.discNumber, $1.track ?? 0)
         }
     }
 
@@ -170,8 +181,8 @@ struct GenreDetailView: View {
         if items.isEmpty, genreSongs.isEmpty {
             PlayTrace.mark("fallback via album.songs…")
             items = genreAlbums.flatMap { album in
-                album.songs.sorted { ($0.track ?? 0) < ($1.track ?? 0) }.map {
-                    QueueItem.from($0, albumArtworkId: album.artworkToken)
+                album.songs.inAlbumOrder().map {
+                    QueueItem.from($0, albumArtworkId: album.coverID)
                 }
             }
             if settings.hideExplicitSongs {

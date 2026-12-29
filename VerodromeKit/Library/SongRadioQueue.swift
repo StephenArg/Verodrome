@@ -22,23 +22,28 @@ public enum SongRadioQueue {
     public static func makeItems(seed: QueueItem, similar: [IngestSong]) -> [QueueItem] {
         var seen: Set<String> = [seed.playableId]
         var items = [seed]
+        let account = ScopedID.accountKey(of: seed.playableId)
         for song in similar where !song.id.isEmpty {
-            guard seen.insert(song.id).inserted else { continue }
-            items.append(QueueItem.from(song))
+            let item = QueueItem.from(song, account: account)
+            guard seen.insert(item.playableId).inserted else { continue }
+            items.append(item)
         }
         return items
     }
 
     /// Similar songs only — no seed prepend. Used when the seed is already in the queue.
+    ///
+    /// - Parameter account: whose server answered with these songs.
     public static func makeContinuationItems(
         similar: [IngestSong],
+        account: String? = nil,
         excluding alreadyQueued: Set<String> = []
     ) -> [QueueItem] {
         var seen = alreadyQueued
         var items: [QueueItem] = []
         for song in similar where !song.id.isEmpty {
-            guard seen.insert(song.id).inserted else { continue }
-            var item = QueueItem.from(song)
+            var item = QueueItem.from(song, account: account)
+            guard seen.insert(item.playableId).inserted else { continue }
             item.isRadioContinuation = true
             items.append(item)
         }
@@ -149,11 +154,16 @@ public enum SongRadioQueue {
         if seedResults.count == 1 {
             return makeContinuationItems(
                 similar: seedResults[0].similar,
+                account: ScopedID.accountKey(of: seedResults[0].seed.playableId),
                 excluding: alreadyQueued
             )
         }
         let lists = seedResults.map { pair in
-            makeContinuationItems(similar: pair.similar, excluding: alreadyQueued)
+            makeContinuationItems(
+                similar: pair.similar,
+                account: ScopedID.accountKey(of: pair.seed.playableId),
+                excluding: alreadyQueued
+            )
         }
         // Zipper across lists; makeContinuationItems already excluded the queue, but
         // cross-list duplicates still need one more pass via zipperMerge's seen set.

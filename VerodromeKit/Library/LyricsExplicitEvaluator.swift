@@ -66,8 +66,7 @@ public enum LyricsExplicitEvaluator {
         let settings = SettingsStore.shared.loadUserSettings()
         guard settings.explicitDetectionEnabled else { return nil }
         guard let repository = VerodromeKit.shared.repository(),
-              let account = try? VerodromeKit.shared.activeAccount(),
-              let song = try? repository.resolveSong(remoteId: playableId, account: account)
+              let song = VerodromeKit.shared.song(playableId: playableId)
         else {
             applyToUnstoredQueue(playableId: playableId, lyrics: trimmed, settings: settings)
             return nil

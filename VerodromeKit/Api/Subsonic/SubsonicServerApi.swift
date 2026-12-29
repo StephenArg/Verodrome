@@ -26,6 +26,8 @@ public final class SubsonicServerApi: @unchecked Sendable {
     private var tokenSalt: String?
 
     public private(set) var isAuthenticated = false
+    /// See `BackendProxy.id`.
+    var owner: UUID?
     /// Ping `type=` / `serverVersion=`. Used to rewrite media-file IDs on Navidrome 0.64+.
     public private(set) var productName: String?
     public private(set) var productVersion: String?
@@ -223,15 +225,16 @@ public final class SubsonicServerApi: @unchecked Sendable {
     }
 
     public func getPodcasts() async throws -> Data {
-        try await request(method: "getPodcasts")
+        try await request(method: "getPodcasts", parameters: ["includeEpisodes": "false"])
     }
 
     public func getInternetRadioStations() async throws -> Data {
         try await request(method: "getInternetRadioStations")
     }
 
-    public func getPodcastEpisodes(id: String) async throws -> Data {
-        try await request(method: "getPodcastEpisodes", parameters: ["id": id])
+    /// One podcast with its episodes. The API has no call for the episodes alone.
+    public func getPodcast(id: String) async throws -> Data {
+        try await request(method: "getPodcasts", parameters: ["id": id, "includeEpisodes": "true"])
     }
 
     public func getStarred2() async throws -> Data {
@@ -563,7 +566,7 @@ public final class SubsonicServerApi: @unchecked Sendable {
     private func noteCredentialFailureIfNeeded(_ error: Error) {
         guard CredentialFailure.matches(error) else { return }
         isAuthenticated = false
-        CredentialFailure.reportIfNeeded(error)
+        CredentialFailure.reportIfNeeded(error, owner: owner)
     }
 
     private func buildURL(
@@ -593,6 +596,7 @@ public final class SubsonicServerApi: @unchecked Sendable {
 
         var components = URLComponents(url: restURL(method: method), resolvingAgainstBaseURL: false)
         components?.queryItems = Self.queryItems(parameters: params, repeating: repeating)
+        components?.escapeReservedInQuery()
         guard let url = components?.url else { throw BackendApiError.invalidURL }
         return url
     }
@@ -601,8 +605,8 @@ public final class SubsonicServerApi: @unchecked Sendable {
     /// too long for a URL.
     static func formRequest(_ url: URL) -> URLRequest {
         var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
-        // A form reads "+" as a space, and `URLComponents` leaves it bare.
-        let body = (components?.percentEncodedQuery ?? "").replacingOccurrences(of: "+", with: "%2B")
+        components?.escapeReservedInQuery()
+        let body = components?.percentEncodedQuery ?? ""
         components?.query = nil
         var request = URLRequest(url: components?.url ?? url)
         request.httpMethod = "POST"
@@ -625,5 +629,15 @@ public final class SubsonicServerApi: @unchecked Sendable {
             }
         }
         return items
+    }
+}
+
+extension URLComponents {
+    /// `URLComponents` leaves "+" and ";" as they are, but a server reads "+" as a space, and
+    /// some take ";" for the end of a parameter.
+    mutating func escapeReservedInQuery() {
+        percentEncodedQuery = percentEncodedQuery?
+            .replacingOccurrences(of: "+", with: "%2B")
+            .replacingOccurrences(of: ";", with: "%3B")
     }
 }

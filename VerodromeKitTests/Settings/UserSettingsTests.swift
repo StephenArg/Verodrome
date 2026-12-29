@@ -258,4 +258,24 @@ final class UserSettingsTests: XCTestCase {
         defaults.set(try JSONSerialization.data(withJSONObject: blob), forKey: snapshotKey)
         XCTAssertTrue(SettingsStore(defaults: defaults).launchAnimationEnabled)
     }
+
+    /// Every sign-in saves the server's name and version with the account, which used to put
+    /// the Home screen back to its default layout.
+    @MainActor
+    func testTheHomeLayoutSurvivesASignIn() throws {
+        let suite = "UserSettingsTests.home.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = SettingsStore(defaults: defaults)
+        store.enabledHomeSections = [.playlists, .favorites]
+        store.save()
+
+        let key = AccountInfo(serverURL: "https://music.test", username: "u").key
+        var account = store.loadAccountSettings(for: key)
+        account.serverTypeName = "navidrome"
+        store.saveAccountSettings(account, for: key)
+
+        XCTAssertEqual(store.enabledHomeSections, [.playlists, .favorites])
+        XCTAssertEqual(SettingsStore(defaults: defaults).enabledHomeSections, [.playlists, .favorites])
+    }
 }

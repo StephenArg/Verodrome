@@ -318,17 +318,22 @@ public struct DirectoryEntry: Sendable, Identifiable, Hashable {
         self.duration = duration
     }
 
-    public func asQueueItem() -> QueueItem? {
+    /// For the queue: `accountKey` is the account whose server listed the entry.
+    public func asQueueItem(accountKey: String?) -> QueueItem? {
         guard kind == .song else { return nil }
         return QueueItem(
-            playableId: id,
+            playableId: ScopedID.make(id, account: accountKey),
             kind: .song,
             title: name,
             artistName: artistName,
             albumName: albumName,
             duration: duration ?? 0,
-            artworkId: coverArtId
+            artworkId: coverID(accountKey: accountKey)
         )
+    }
+
+    public func coverID(accountKey: String?) -> String? {
+        ScopedID.makeCover(coverArtId, account: accountKey)
     }
 }
 

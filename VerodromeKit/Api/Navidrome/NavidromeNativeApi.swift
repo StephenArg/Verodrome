@@ -21,12 +21,19 @@ public final class NavidromeNativeApi: @unchecked Sendable {
     /// JWT from `/auth/login`. Navidrome reissues it on every response, so it's replaced
     /// as we go rather than left to expire mid-crawl.
     private var token: String?
+    /// See `BackendProxy.id`.
+    var owner: UUID?
 
     public init(baseURL: URL, username: String, password: String, session: Session = .default) {
         self.baseURL = baseURL
         self.username = username
         self.password = password
         self.session = session
+    }
+
+    /// Over a plain session configuration, so tests can stub the server.
+    convenience init(baseURL: URL, username: String, password: String, configuration: URLSessionConfiguration) {
+        self.init(baseURL: baseURL, username: username, password: password, session: Session(configuration: configuration))
     }
 
     public var isAuthenticated: Bool { token != nil }
@@ -57,7 +64,7 @@ public final class NavidromeNativeApi: @unchecked Sendable {
             )
             if CredentialFailure.matches(apiError) {
                 token = nil
-                CredentialFailure.reportIfNeeded(apiError)
+                CredentialFailure.reportIfNeeded(apiError, owner: owner)
             }
             throw apiError
         }
@@ -102,14 +109,21 @@ public final class NavidromeNativeApi: @unchecked Sendable {
 
         let result = try await perform(URLRequest(url: url))
         let total = result.headers["X-Total-Count"].flatMap(Int.init)
-        return NavidromeSongPage(songs: try Self.songs(from: result.data), total: total)
+        return try Self.page(from: result.data, total: total)
     }
 
     /// Split out from the request so the mapping can be tested against a captured payload.
     static func songs(from data: Data) throws -> [IngestSong] {
-        let decoder = JSONDecoder()
-        let rows = try decoder.decode([NativeSong].self, from: data)
-        return rows.map(\.ingested)
+        try page(from: data, total: nil).songs
+    }
+
+    static func page(from data: Data, total: Int?) throws -> NavidromeSongPage {
+        let rows = try JSONDecoder().decode([NativeSong].self, from: data)
+        return NavidromeSongPage(
+            songs: rows.filter { $0.missing != true }.map(\.ingested),
+            rowIds: rows.map(\.id),
+            total: total
+        )
     }
 
     // MARK: - Shares
@@ -261,7 +275,10 @@ public struct NavidromeShare: Decodable, Sendable {
 }
 
 public struct NavidromeSongPage: Sendable {
+    /// Without the ones whose file is gone. Navidrome goes on listing those.
     public let songs: [IngestSong]
+    /// Every row of the page, the missing songs included, which `total` and offsets count too.
+    public let rowIds: [String]
     /// From the `X-Total-Count` header, which is how the web UI sizes its scrollbar.
     public let total: Int?
 }
@@ -273,6 +290,8 @@ public struct NavidromeSongPage: Sendable {
 private struct NativeSong: Decodable {
     let id: String
     let title: String
+    /// 0.54+: the file is no longer in the library folder.
+    let missing: Bool?
     let album: String?
     let albumId: String?
     let artist: String?

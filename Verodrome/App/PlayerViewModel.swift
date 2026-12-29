@@ -156,6 +156,9 @@ final class PlayerViewModel: ObservableObject {
     @Published private(set) var isStartingRadio = false
     /// Seed track title for the active song-radio context. Nil for album / playlist / etc.
     @Published private(set) var radioSeedTitle: String?
+    /// The queue rows that title belongs to. CarPlay, Siri and the Watch replace the queue
+    /// without going through this model, and then the title has to go.
+    private var radioEntryIds: Set<UUID> = []
     /// Album / playlist / song that seeded the playing context — labels radio continuation.
     @Published private(set) var queueOrigin: QueueOrigin?
 
@@ -206,6 +209,8 @@ final class PlayerViewModel: ObservableObject {
             // checks whether its seed is already in `queue`. Publishing the item first
             // left that check looking at the previous context and clearing the session.
             self.syncQueue()
+            // A new track starts at its own speed, whatever a finger still down began.
+            if self.holdSpeedRate != nil, self.currentItem?.entryId != item?.entryId { self.holdSpeedRate = nil }
             self.currentItem = item
             self.nowPlaying.currentItem = item
             self.progress.duration = impl.duration
@@ -263,7 +268,11 @@ final class PlayerViewModel: ObservableObject {
         let user = SettingsStore.shared.loadUserSettings()
         equalizerBands = user.equalizerBands
         equalizerEnabled = user.equalizerEnabled
-        isOfflineMode = SettingsStore.shared.offlineModeEnabled
+        // Followed rather than read once: Shortcuts and a change of account switch it too.
+        SettingsStore.shared.$offlineModeEnabled.receive(on: DispatchQueue.main).sink { [weak self] isOn in
+            guard let self, self.isOfflineMode != isOn else { return }
+            self.isOfflineMode = isOn
+        }.store(in: &cancellables)
         // Apply persisted EQ into the live audio graph.
         impl.setEqualizerEnabled(equalizerEnabled)
         impl.setEqualizerBands(equalizerBands)
@@ -292,6 +301,7 @@ final class PlayerViewModel: ObservableObject {
         }
         let trimmedSeed = radioSeedTitle?.trimmingCharacters(in: .whitespacesAndNewlines)
         self.radioSeedTitle = (trimmedSeed?.isEmpty == false) ? trimmedSeed : nil
+        radioEntryIds = self.radioSeedTitle == nil ? [] : Set(items.map(\.entryId))
         self.queueOrigin = origin
         queueArrivedShuffled = arrivedShuffled
         let mode: ShuffleMode? = shuffle.map { $0 ? .on : .off }
@@ -360,6 +370,11 @@ final class PlayerViewModel: ObservableObject {
             // decides whether shuffle shows and whether a Shuffle All walk is running.
             queueOrigin = facade.queueOrigin
             repeatMode = facade.repeatMode
+        }
+        if contextGeneration != previousGeneration, radioSeedTitle != nil,
+           !queue.contains(where: { radioEntryIds.contains($0.entryId) }) {
+            radioSeedTitle = nil
+            radioEntryIds = []
         }
         queueList.apply(queue: queue, currentIndex: currentIndex, origin: queueOrigin, repeatMode: repeatMode)
         // A brand-new context isn't a step through a queue, so its index delta says
@@ -650,10 +665,7 @@ final class PlayerViewModel: ObservableObject {
     }
 
     func toggleOfflineMode() {
-        isOfflineMode.toggle()
-        SettingsStore.shared.offlineModeEnabled = isOfflineMode
-        SettingsStore.shared.save()
-        NotificationCenter.default.post(name: .offlineModeChanged, object: nil)
+        SettingsStore.shared.setOfflineMode(!SettingsStore.shared.offlineModeEnabled)
     }
 
     /// Apply bands to the live audio graph without disk I/O (safe during slider drag).
@@ -663,6 +675,12 @@ final class PlayerViewModel: ObservableObject {
             facade?.setEqualizerEnabled(true)
         }
         facade?.setEqualizerBands(bands)
+    }
+
+    /// Flattens the bands and leaves the equalizer on or off as it was.
+    func resetEqualizerBands() {
+        equalizerBands = Array(repeating: 0, count: equalizerBands.count)
+        setEqualizerEnabled(equalizerEnabled)
     }
 
     func applyEqualizerBands() {

@@ -9,9 +9,8 @@ struct HomeTileItem: Identifiable, Hashable {
     let subtitle: String
     let artworkToken: String?
     var symbol: String = "music.note"
-    /// When set, context-menu Play uses this album remote/compound id.
+    /// When set, context-menu Play uses this album's compound id.
     var albumCompoundId: String? = nil
-    var albumRemoteId: String? = nil
     var isExplicit: Bool = false
 }
 
@@ -23,6 +22,7 @@ struct HomeTileItem: Identifiable, Hashable {
 /// seed bump does not fire a second reload on top of the refresh work.
 private struct HomeLoadTrigger: Equatable {
     let sections: [HomeSection]
+    let accounts: LibraryFilter
 }
 
 /// Populates `Album.artistName` for albums synced before it was denormalized.
@@ -69,6 +69,7 @@ struct HomeView: View {
     @EnvironmentObject private var librarySync: LibrarySyncCoordinator
     @EnvironmentObject private var shuffle: ShuffleAllCoordinator
     @EnvironmentObject private var router: AppRouter
+    @ObservedObject private var scope = LibraryScope.shared
     @Environment(\.modelContext) private var modelContext
 
     @State private var showEditor = false
@@ -92,7 +93,7 @@ struct HomeView: View {
     @State private var selectedSectionList: HomeSection?
 
     private var loadTrigger: HomeLoadTrigger {
-        HomeLoadTrigger(sections: settings.enabledHomeSections)
+        HomeLoadTrigger(sections: settings.enabledHomeSections, accounts: scope.filter)
     }
 
     private var showsHomeSyncProgress: Bool {
@@ -222,8 +223,17 @@ struct HomeView: View {
         case .genres:
             selectedGenreId = tile.id
         case .radios:
-            break
+            playRadio(compoundId: tile.id)
         }
+    }
+
+    private func playRadio(compoundId: String) {
+        guard let radio = try? VerodromeKit.shared.repository()?.fetchRadio(compoundRemoteId: compoundId),
+              let item = QueueItem.from(radio) else {
+            ActionToast.show("This station has no address to play")
+            return
+        }
+        Task { await VerodromeKit.shared.player?.play(items: [item], startAt: 0, shuffle: nil, origin: nil) }
     }
 
     @ViewBuilder
@@ -252,8 +262,8 @@ struct HomeView: View {
     private static func fetchLibraryTotals() async -> HomeLibraryTotals {
         (try? await PersistentStorage.shared.backgroundActor.perform { context in
             HomeLibraryTotals(
-                albums: (try? context.fetchCount(FetchDescriptor<Album>())) ?? 0,
-                songs: (try? context.fetchCount(FetchDescriptor<Song>())) ?? 0
+                albums: (try? LibraryScope.current.albumCount(in: context)) ?? 0,
+                songs: (try? LibraryScope.current.songCount(in: context)) ?? 0
             )
         }) ?? HomeLibraryTotals()
     }
@@ -325,6 +335,7 @@ struct HomeView: View {
         randomSeed: Int,
         context: ModelContext
     ) throws -> [HomeTileItem] {
+        let filter = LibraryScope.current
         switch section {
         case .recentlyPlayed:
             var desc = FetchDescriptor<Album>(
@@ -332,7 +343,7 @@ struct HomeView: View {
                 sortBy: [SortDescriptor(\Album.recentIndex)]
             )
             desc.fetchLimit = 20
-            return (try context.fetch(desc)).map(Self.albumTile)
+            return try filter.fetch(desc, in: context).map(Self.albumTile)
 
         case .recentlyAdded:
             var desc = FetchDescriptor<Album>(
@@ -340,7 +351,7 @@ struct HomeView: View {
                 sortBy: [SortDescriptor(\Album.newestIndex)]
             )
             desc.fetchLimit = 20
-            return (try context.fetch(desc)).map(Self.albumTile)
+            return try filter.fetch(desc, in: context).map(Self.albumTile)
 
         case .favorites:
             var desc = FetchDescriptor<Album>(
@@ -348,37 +359,34 @@ struct HomeView: View {
                 sortBy: [SortDescriptor(\Album.sortTitle)]
             )
             desc.fetchLimit = 20
-            return (try context.fetch(desc)).map(Self.albumTile)
+            return try filter.fetch(desc, in: context).map(Self.albumTile)
 
         case .randomAlbums:
-            var desc = FetchDescriptor<Album>(sortBy: [SortDescriptor(\Album.sortTitle)])
-            desc.fetchLimit = 40
-            let sample = try context.fetch(desc)
-            return Array(
-                sample
-                    .sorted {
-                        stableHash($0.remoteId, seed: randomSeed)
-                            < stableHash($1.remoteId, seed: randomSeed)
-                    }
-                    .prefix(20)
-                    .map(Self.albumTile)
-            )
+            // Only the ids of the whole table are read; the rest of a row is for the albums
+            // that were drawn.
+            var desc = FetchDescriptor<Album>()
+            desc.propertiesToFetch = [\.compoundRemoteId]
+            return try filter.fetch(desc, in: context)
+                .map { (album: $0, rank: stableHash($0.compoundRemoteId, seed: randomSeed)) }
+                .sorted { $0.rank < $1.rank }
+                .prefix(20)
+                .map { Self.albumTile($0.album) }
 
         case .playlists:
             // Favorites first as arranged, then fill the rest of the row by name.
             let byName = [SortDescriptor(\Playlist.name)]
             let favorites = Array(Playlist.arrangedFavorites(
-                try context.fetch(FetchDescriptor<Playlist>(predicate: #Predicate { $0.isFavorite }))
+                try filter.fetch(FetchDescriptor<Playlist>(predicate: #Predicate { $0.isFavorite }), in: context)
             ).prefix(20))
             var othersDesc = FetchDescriptor<Playlist>(predicate: #Predicate { !$0.isFavorite }, sortBy: byName)
             othersDesc.fetchLimit = 20 - favorites.count
-            let others = favorites.count < 20 ? try context.fetch(othersDesc) : []
+            let others = favorites.count < 20 ? try filter.fetch(othersDesc, in: context) : []
             return (favorites + others).map {
                 HomeTileItem(
                     id: $0.compoundRemoteId,
                     title: $0.name,
                     subtitle: "\($0.songCount) songs",
-                    artworkToken: $0.artworkToken,
+                    artworkToken: $0.displayCoverID,
                     symbol: "music.note.house.fill"
                 )
             }
@@ -386,12 +394,12 @@ struct HomeView: View {
         case .podcasts:
             var desc = FetchDescriptor<Podcast>(sortBy: [SortDescriptor(\Podcast.title)])
             desc.fetchLimit = 20
-            return (try context.fetch(desc)).map {
+            return try filter.fetch(desc, in: context).map {
                 HomeTileItem(
                     id: $0.compoundRemoteId,
                     title: $0.title,
                     subtitle: "\($0.episodeCount) episodes",
-                    artworkToken: $0.artworkToken,
+                    artworkToken: $0.coverID,
                     symbol: "mic.fill"
                 )
             }
@@ -399,25 +407,26 @@ struct HomeView: View {
         case .radios:
             var desc = FetchDescriptor<Radio>(sortBy: [SortDescriptor(\Radio.title)])
             desc.fetchLimit = 20
-            return (try context.fetch(desc)).map {
+            return try filter.fetch(desc, in: context).map {
                 HomeTileItem(
                     id: $0.compoundRemoteId,
                     title: $0.title,
                     subtitle: "Radio",
-                    artworkToken: $0.artworkToken,
+                    artworkToken: $0.coverID,
                     symbol: "dot.radiowaves.left.and.right"
                 )
             }
 
         case .genres:
             var desc = FetchDescriptor<Genre>(sortBy: [SortDescriptor(\Genre.name)])
-            desc.fetchLimit = 20
-            return (try context.fetch(desc)).map {
+            desc.fetchLimit = 20 * max(1, filter.catalog.count)
+            let genres = try filter.fetch(desc, in: context)
+            return filter.groupedByName(genres, name: \.name).prefix(20).map { genres in
                 HomeTileItem(
-                    id: $0.compoundRemoteId,
-                    title: $0.name,
-                    subtitle: "\($0.albumCount) albums",
-                    artworkToken: $0.artworkToken,
+                    id: genres[0].compoundRemoteId,
+                    title: genres[0].name,
+                    subtitle: "\(genres.reduce(0) { $0 + $1.albumCount }) albums",
+                    artworkToken: genres.lazy.compactMap(\.coverID).first,
                     symbol: "guitars.fill"
                 )
             }
@@ -435,9 +444,8 @@ struct HomeView: View {
             id: album.compoundRemoteId,
             title: album.title,
             subtitle: album.artistName ?? "Unknown Artist",
-            artworkToken: album.artworkToken,
+            artworkToken: album.coverID,
             albumCompoundId: album.compoundRemoteId,
-            albumRemoteId: album.remoteId,
             isExplicit: album.hasExplicitTrack
         )
     }
@@ -450,13 +458,16 @@ struct HomeView: View {
     }
 
     private func refreshHomeLists() async {
-        guard let syncer = try? await VerodromeKit.shared.ensureActiveLibrarySyncer() else { return }
-        _ = try? await syncer.syncNewestAlbums(limit: 40, tracks: .missing)
-        _ = try? await syncer.syncRecentAlbums(limit: 40)
-        try? await syncer.syncFavoriteAlbums()
+        for session in VerodromeKit.shared.visibleSessions {
+            guard let syncer = try? await VerodromeKit.shared.ensureLibrarySyncer(forAccount: session.accountKey)
+            else { continue }
+            _ = try? await syncer.syncNewestAlbums(limit: 40, tracks: .missing)
+            _ = try? await syncer.syncRecentAlbums(limit: 40)
+            try? await syncer.syncFavoriteAlbums()
+        }
     }
 
-    private func playAlbum(compoundId: String, remoteId: String) {
+    private func playAlbum(compoundId: String) {
         PlayTrace.begin("Home playAlbum", details: "album=\(compoundId)")
         Task {
             let id = compoundId
@@ -468,16 +479,12 @@ struct HomeView: View {
                 PlayTrace.error("album not found")
                 return
             }
-            var songs = album.songs.sorted { ($0.track ?? 0) < ($1.track ?? 0) }
-            if songs.isEmpty {
-                try? await VerodromeKit.shared.ensureActiveLibrarySyncer()?.sync(albumId: remoteId)
-                songs = album.songs.sorted { ($0.track ?? 0) < ($1.track ?? 0) }
-            }
-            guard !songs.isEmpty else {
+            let items = await CollectionSongs.queueItems(of: album)
+            guard !items.isEmpty else {
                 PlayTrace.error("no songs to play")
+                ActionToast.show("Couldn't load this album's songs")
                 return
             }
-            let items = songs.map { QueueItem.from($0, albumArtworkId: album.artworkToken) }
             RecentQueueStore.shared.record(album: album)
             await VerodromeKit.shared.player?.play(
                 items: items,

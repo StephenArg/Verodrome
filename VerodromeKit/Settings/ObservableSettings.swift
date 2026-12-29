@@ -69,12 +69,4 @@ public final class ObservableSettings {
         updateUser { $0.isOfflineMode = enabled }
         NotificationCenter.default.post(name: .offlineModeChanged, object: nil)
     }
-
-    public func markLibrarySynced(version: Int) {
-        updateApp {
-            $0.isLibrarySynced = true
-            $0.librarySyncVersion = version
-        }
-        NotificationCenter.default.post(name: .librarySynced, object: nil)
-    }
 }

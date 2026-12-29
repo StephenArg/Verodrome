@@ -3,24 +3,44 @@ import VerodromeKit
 
 struct DirectoriesView: View {
     @EnvironmentObject private var account: AccountStore
-    @EnvironmentObject private var player: PlayerViewModel
+    @ObservedObject private var scope = LibraryScope.shared
 
     var body: some View {
-        if account.detectedApiType == .ampache {
+        // Folders are a server's own, so with the libraries mixed each keeps its own list.
+        if scope.isMerged {
+            let labels = AccountLabels.current
+            List(scope.accountKeys, id: \.self) { key in
+                NavigationLink {
+                    root(ofAccount: key, title: labels.name(ofAccount: key) ?? "Directories")
+                } label: {
+                    Label(labels.name(ofAccount: key) ?? "Server", systemImage: "folder.fill")
+                }
+            }
+            .verodromeScreenBackground()
+            .navigationTitle("Directories")
+        } else {
+            root(ofAccount: account.activeAccountKey()?.storageKey, title: "Directories")
+        }
+    }
+
+    @ViewBuilder
+    private func root(ofAccount key: String?, title: String) -> some View {
+        if VerodromeKit.shared.apiType(ofAccount: key) == .ampache {
             ContentUnavailableView(
                 "Not Supported",
                 systemImage: "folder.badge.questionmark",
                 description: Text("Directory browsing is available on Subsonic servers only.")
             )
             .verodromeScreenBackground()
-            .navigationTitle("Directories")
+            .navigationTitle(title)
         } else {
-            DirectoryBrowserView(folderId: nil, title: "Directories")
+            DirectoryBrowserView(accountKey: key, folderId: nil, title: title)
         }
     }
 }
 
 struct DirectoryBrowserView: View {
+    let accountKey: String?
     let folderId: String?
     let title: String
 
@@ -51,12 +71,12 @@ struct DirectoryBrowserView: View {
                         switch entry.kind {
                         case .folder, .artist, .album:
                             NavigationLink {
-                                DirectoryBrowserView(folderId: entry.id, title: entry.name)
+                                DirectoryBrowserView(accountKey: accountKey, folderId: entry.id, title: entry.name)
                             } label: {
                                 EntityRow(
                                     title: entry.name,
                                     subtitle: entry.kind.rawValue.capitalized,
-                                    artworkURL: entry.coverArtId,
+                                    artworkURL: entry.coverID(accountKey: accountKey),
                                     symbol: entry.kind == .folder ? "folder.fill" : "square.stack.fill"
                                 )
                             }
@@ -67,8 +87,8 @@ struct DirectoryBrowserView: View {
                                 EntityRow(
                                     title: entry.name,
                                     subtitle: entry.artistName ?? entry.albumName ?? "Song",
-                                    artworkURL: entry.coverArtId,
-                                    isPlaying: player.currentItem?.playableId == entry.id,
+                                    artworkURL: entry.coverID(accountKey: accountKey),
+                                    isPlaying: player.currentItem?.playableId == ScopedID.make(entry.id, account: accountKey),
                                     trailing: entry.duration.map(formatDuration)
                                 )
                             }
@@ -89,7 +109,7 @@ struct DirectoryBrowserView: View {
         errorMessage = nil
         defer { isLoading = false }
         do {
-            guard let syncer = VerodromeKit.shared.activeLibrarySyncer else {
+            guard let syncer = try await VerodromeKit.shared.ensureLibrarySyncer(forAccount: accountKey) else {
                 errorMessage = "Not connected to a server."
                 return
             }
@@ -106,8 +126,8 @@ struct DirectoryBrowserView: View {
     }
 
     private func play(from entry: DirectoryEntry) {
-        let songs = entries.compactMap { $0.asQueueItem() }
-        guard let item = entry.asQueueItem(),
+        let songs = entries.compactMap { $0.asQueueItem(accountKey: accountKey) }
+        guard let item = entry.asQueueItem(accountKey: accountKey),
               let index = songs.firstIndex(where: { $0.playableId == item.playableId }) else { return }
         player.play(items: songs, startAt: index, origin: .song(item.title))
     }

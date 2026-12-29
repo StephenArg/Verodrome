@@ -10,6 +10,15 @@ public enum ArtworkDownloadSetting: String, Codable, CaseIterable, Sendable {
     case never
     case wifiOnly
     case always
+
+    /// Whether covers may be fetched now. The ones on this device show either way.
+    func allowsDownloads(isUnmetered: Bool) -> Bool {
+        switch self {
+        case .never: false
+        case .wifiOnly: isUnmetered
+        case .always: true
+        }
+    }
 }
 
 /// When pinned downloads (albums, playlists, songs, auto-download newest) may transfer.

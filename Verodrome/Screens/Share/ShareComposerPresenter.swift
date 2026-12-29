@@ -35,7 +35,7 @@ enum ShareComposer {
         top.present(host, animated: true)
     }
 
-    private static func topViewController() -> UIViewController? {
+    static func topViewController() -> UIViewController? {
         let scene = UIApplication.shared.connectedScenes
             .compactMap { $0 as? UIWindowScene }
             .first { $0.activationState == .foregroundActive }
@@ -60,16 +60,18 @@ func presentNowPlayingShare(item: QueueItem?) {
     guard let item else { return }
     let title = item.title
     let artist = item.artist
+    let (account, songId) = ScopedID.split(item.playableId)
 
     Task {
-        guard item.kind == .song, await ShareActions.shared.canShare(.song) else {
+        guard item.kind == .song, await ShareActions.shared.canShare(.song, inAccount: account) else {
             presentSongShareSheet(title: title, artist: artist)
             return
         }
         ShareComposer.present(
             ShareSubject(
                 resourceType: .song,
-                resourceIds: [item.playableId],
+                resourceIds: [songId],
+                accountKey: account,
                 title: title,
                 subtitle: artist,
                 artwork: item.artworkId.map { ArtworkRef(id: $0, kind: .album) }
@@ -83,9 +85,10 @@ extension ShareSubject {
         ShareSubject(
             resourceType: .song,
             resourceIds: [song.remoteId],
+            accountKey: song.accountKey,
             title: song.title,
             subtitle: song.displayArtist,
-            artwork: song.displayArtworkToken.map { ArtworkRef(id: $0, kind: .album) }
+            artwork: song.displayCoverID.map { ArtworkRef(id: $0, kind: .album) }
         )
     }
 }
@@ -109,7 +112,8 @@ struct ShareMenuButton: View {
         // Optimistic until proven otherwise: a server that supports sharing shouldn't
         // have the button pop in a moment after the menu opens.
         _isAvailable = State(
-            initialValue: ShareActions.shared.knownCapabilities?.canShare(subject.resourceType) ?? true
+            initialValue: ShareActions.shared.knownCapabilities(ofAccount: subject.accountKey)?
+                .canShare(subject.resourceType) ?? true
         )
     }
 
@@ -124,7 +128,7 @@ struct ShareMenuButton: View {
             }
         }
         .task {
-            isAvailable = await ShareActions.shared.canShare(subject.resourceType)
+            isAvailable = await ShareActions.shared.canShare(subject.resourceType, inAccount: subject.accountKey)
         }
     }
 }

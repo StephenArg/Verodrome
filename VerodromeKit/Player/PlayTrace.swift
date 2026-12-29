@@ -22,7 +22,7 @@ public enum PlayTrace {
         sessionStart = now
         lastMark = now
         lock.unlock()
-        let extra = details.isEmpty ? "" : " | \(details)"
+        let extra = Self.extra(details)
         log.notice("▶️ [\(id, privacy: .public)] BEGIN \(reason, privacy: .public)\(extra, privacy: .public)")
         return id
     }
@@ -32,7 +32,7 @@ public enum PlayTrace {
         let id = session ?? activeSession
         guard id == activeSession, id != 0 else {
             lock.unlock()
-            let extra = details.isEmpty ? "" : " | \(details)"
+            let extra = Self.extra(details)
             log.notice("⏱️ [?] \(step, privacy: .public)\(extra, privacy: .public)")
             return
         }
@@ -41,7 +41,7 @@ public enum PlayTrace {
         let totalMs = Int(((now - sessionStart) * 1000).rounded())
         lastMark = now
         lock.unlock()
-        let extra = details.isEmpty ? "" : " | \(details)"
+        let extra = Self.extra(details)
         log.notice(
             "⏱️ [\(id, privacy: .public)] +\(deltaMs, privacy: .public)ms (Σ\(totalMs, privacy: .public)ms) \(step, privacy: .public)\(extra, privacy: .public)"
         )
@@ -55,7 +55,7 @@ public enum PlayTrace {
         let deltaMs = id == 0 ? 0 : Int(((now - lastMark) * 1000).rounded())
         lastMark = now
         lock.unlock()
-        let extra = details.isEmpty ? "" : " | \(details)"
+        let extra = Self.extra(details)
         log.notice(
             "✅ [\(id, privacy: .public)] END +\(deltaMs, privacy: .public)ms Σ\(totalMs, privacy: .public)ms \(step, privacy: .public)\(extra, privacy: .public)"
         )
@@ -66,9 +66,14 @@ public enum PlayTrace {
         let id = activeSession
         let totalMs = id == 0 ? 0 : Int(((CFAbsoluteTimeGetCurrent() - sessionStart) * 1000).rounded())
         lock.unlock()
-        let extra = details.isEmpty ? "" : " | \(details)"
+        let extra = Self.extra(details)
         log.error(
             "❌ [\(id, privacy: .public)] Σ\(totalMs, privacy: .public)ms \(step, privacy: .public)\(extra, privacy: .public)"
         )
+    }
+
+    /// Everything here is logged as public, so addresses go in without the sign-in.
+    private static func extra(_ details: String) -> String {
+        details.isEmpty ? "" : " | \(LogPrivacy.withoutSignIn(details))"
     }
 }

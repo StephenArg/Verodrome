@@ -87,7 +87,79 @@ final class ScrobbleSyncerTests: XCTestCase {
         XCTAssertEqual(counted, ["song-1"])
     }
 
+    /// Repeat One, or tapping the song that is playing: each time from the top is a play.
+    func testTheSameSongFromTheTopCountsAgain() {
+        let syncer = makeSyncer(timing: .standard)
+        syncer.startNewPlay()
+        syncer.trackProgress(item: track, elapsed: 100, duration: duration)
+        syncer.startNewPlay()
+        syncer.trackProgress(item: track, elapsed: 0, duration: duration)
+        XCTAssertEqual(counted, ["song-1"])
+        syncer.trackProgress(item: track, elapsed: 100, duration: duration)
+        XCTAssertEqual(counted, ["song-1", "song-1"])
+    }
+
+    func testARefusedPlayDoesNotHoldUpTheOnesAfterIt() async {
+        let uploader = StubUploader()
+        uploader.failure = { $0.playableId == "song-1" ? XmlParseError.serverError(code: 70, message: "Not found") : nil }
+        let syncer = ScrobbleSyncer(uploader: uploader, timing: { .onStart })
+        syncer.trackProgress(item: track, elapsed: 0, duration: duration)
+        syncer.trackProgress(item: QueueItem(playableId: "song-2", title: "Second"), elapsed: 0, duration: duration)
+        await waitUntil { syncer.pending.isEmpty }
+        XCTAssertEqual(uploader.accepted.map(\.playableId), ["song-2"])
+    }
+
+    /// A play made without a connection reaches the server later, also when the app was
+    /// closed in between, with the time it was played.
+    func testPlaysMadeOfflineSurviveARestart() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("plays-\(UUID().uuidString)/pending.json")
+        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        let uploader = StubUploader()
+        uploader.failure = { _ in URLError(.notConnectedToInternet) }
+        let restore = ScopedID.override(untagged: "home", accounts: ["home"])
+        defer { restore() }
+        let syncer = ScrobbleSyncer(uploader: uploader, file: file, timing: { .onStart })
+        syncer.trackProgress(item: track, elapsed: 0, duration: duration)
+        await syncer.flush()
+        let played = try XCTUnwrap(syncer.pending.first)
+
+        uploader.failure = { _ in nil }
+        let relaunched = ScrobbleSyncer(uploader: uploader, file: file)
+        await relaunched.flush()
+        XCTAssertEqual(uploader.accepted.map(\.id), [played.id])
+        XCTAssertEqual(uploader.accepted.first?.accountKey, "home")
+        XCTAssertEqual(
+            uploader.accepted.first?.date.timeIntervalSince1970 ?? 0,
+            played.date.timeIntervalSince1970,
+            accuracy: 0.01
+        )
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+    }
+
+    /// One server being down says nothing about the other account's.
+    func testAnUnreachableAccountDoesNotHoldUpAnother() async {
+        let uploader = StubUploader()
+        uploader.failure = { $0.accountKey == "down" ? URLError(.timedOut) : nil }
+        let restore = ScopedID.override(untagged: "down", accounts: ["down", "up"])
+        defer { restore() }
+        let syncer = ScrobbleSyncer(uploader: uploader, timing: { .onStart })
+        let second = QueueItem(playableId: ScopedID.make("song-2", account: "up"), title: "Second")
+        syncer.trackProgress(item: track, elapsed: 0, duration: duration)
+        syncer.trackProgress(item: second, elapsed: 0, duration: duration)
+        await syncer.flush()
+        await waitUntil { uploader.accepted.count == 1 }
+        XCTAssertEqual(uploader.accepted.map(\.playableId), ["song-2"])
+        XCTAssertEqual(syncer.pending.map(\.playableId), ["song-1"])
+        syncer.forgetPlays(ofAccount: "down")
+        XCTAssertEqual(syncer.pending, [])
+    }
+
     // MARK: - Helpers
+
+    private func waitUntil(_ condition: () -> Bool) async {
+        for _ in 0..<200 where !condition() { try? await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(condition())
+    }
 
     /// Plays recorded through `onScrobble`, which fires synchronously the moment a play
     /// qualifies. The upload itself is awaited on a detached task, so asserting on the
@@ -106,5 +178,12 @@ final class ScrobbleSyncerTests: XCTestCase {
 }
 
 private final class StubUploader: ScrobbleUploading, @unchecked Sendable {
-    func uploadScrobble(id: String, at date: Date, duration: TimeInterval?) async throws {}
+    /// What the server answers for a song; nil accepts the play.
+    @MainActor var failure: (PendingPlay) -> Error? = { _ in nil }
+    @MainActor var accepted: [PendingPlay] = []
+
+    @MainActor func upload(_ play: PendingPlay) async throws {
+        if let error = failure(play) { throw error }
+        accepted.append(play)
+    }
 }

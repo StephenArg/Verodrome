@@ -105,14 +105,19 @@ struct HoldSpeedModifier: ViewModifier {
                     },
                 including: enabled ? .all : .subviews
             )
-            .onDisappear {
-                holdTask?.cancel()
-                holdTask = nil
-                if isHolding {
-                    isHolding = false
-                    onEnd()
-                }
+            // Switching the gesture off under a finger means it never reports its end.
+            .onChange(of: enabled) { _, enabled in
+                if !enabled { endHold() }
             }
+            .onDisappear { endHold() }
+    }
+
+    private func endHold() {
+        holdTask?.cancel()
+        holdTask = nil
+        guard isHolding else { return }
+        isHolding = false
+        onEnd()
     }
 }
 

@@ -18,8 +18,7 @@ public enum LibraryPruner {
         }
         var removed = 0
         for album in albums where !remoteAlbumIds.contains(album.remoteId) {
-            let keepSongs = album.songs.filter { $0.relFilePath != nil || $0.isUserPinned || $0.cacheReason == .userDownload }
-            if !keepSongs.isEmpty { continue }
+            if album.songs.contains(where: \.isKeptOnDevice) { continue }
             for song in album.songs {
                 context.delete(song)
             }
@@ -79,6 +78,46 @@ public enum LibraryPruner {
             try context.save()
             NotificationCenter.default.post(name: .playlistItemsChanged, object: nil)
         }
+        return removed
+    }
+
+    /// Removes radio stations whose remote ids are absent from `remoteRadioIds`.
+    public static func pruneRadios(
+        account: Account,
+        keepingRemoteIds remoteRadioIds: Set<String>,
+        context: ModelContext
+    ) throws -> Int {
+        let accountID = account.persistentModelID
+        let gone = try context.fetch(FetchDescriptor<Radio>()).filter {
+            $0.account?.persistentModelID == accountID && !remoteRadioIds.contains($0.remoteId)
+        }
+        for radio in gone { context.delete(radio) }
+        if !gone.isEmpty { try context.save() }
+        return gone.count
+    }
+
+    /// Removes podcasts whose remote ids are absent from `remotePodcastIds`, with their
+    /// episodes. A podcast with a downloaded episode stays.
+    public static func prunePodcasts(
+        account: Account,
+        keepingRemoteIds remotePodcastIds: Set<String>,
+        context: ModelContext
+    ) throws -> Int {
+        let accountID = account.persistentModelID
+        let podcasts = try context.fetch(FetchDescriptor<Podcast>()).filter {
+            $0.account?.persistentModelID == accountID && !remotePodcastIds.contains($0.remoteId)
+        }
+        var removed = 0
+        for podcast in podcasts {
+            let isKept = podcast.episodes.contains {
+                $0.relFilePath != nil || $0.isUserPinned || $0.cacheReason == .userDownload
+            }
+            if isKept { continue }
+            for episode in podcast.episodes { context.delete(episode) }
+            context.delete(podcast)
+            removed += 1
+        }
+        if removed > 0 { try context.save() }
         return removed
     }
 }

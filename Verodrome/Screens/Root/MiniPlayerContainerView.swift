@@ -261,10 +261,7 @@ struct MiniPlayerBar: View {
     }
 
     private func resolveSong(for item: QueueItem) -> Song? {
-        guard item.kind == .song,
-              let account = try? VerodromeKit.shared.activeAccount()
-        else { return nil }
-        return try? VerodromeKit.shared.repository()?.resolveSong(remoteId: item.playableId, account: account)
+        QueueSongLibrary.resolveSong(for: item)
     }
 }
 
