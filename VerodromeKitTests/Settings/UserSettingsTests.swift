@@ -124,6 +124,17 @@ final class UserSettingsTests: XCTestCase {
         XCTAssertEqual(decoded.playlistSongs, .oldestAdded)
     }
 
+    /// Only albums have a played order from the server.
+    func testRecentlyPlayedIsOfferedForAlbumsOnly() throws {
+        XCTAssertTrue(LibrarySortOption.albumOptions.contains(.recentlyPlayed))
+        for options in [LibrarySortOption.titleOptions, LibrarySortOption.songOptions, LibrarySortOption.playlistOptions, LibrarySortOption.playlistSongOptions] {
+            XCTAssertFalse(options.contains(.recentlyPlayed))
+        }
+        XCTAssertFalse(LibrarySortOption.recentlyPlayed.isAlphabetical, "letter headers would break up the order")
+        let saved = try JSONEncoder().encode(LibrarySortSelection(albums: .recentlyPlayed))
+        XCTAssertEqual(try JSONDecoder().decode(LibrarySortSelection.self, from: saved).albums, .recentlyPlayed)
+    }
+
     func testLibrarySortRoundTripsPlaylistSongs() throws {
         var selection = LibrarySortSelection.default
         selection.playlistSongs = .recentlyAdded

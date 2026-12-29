@@ -664,6 +664,8 @@ public enum LibrarySortOption: String, Codable, CaseIterable, Sendable, Identifi
     /// Albums ranked by the server's newest list (`Album.newestIndex`, 1 = newest). In a
     /// playlist's track list, the most recently added entries first.
     case recentlyAdded
+    /// Albums ranked by the server's recent list (`Album.recentIndex`, 1 = played last).
+    case recentlyPlayed
     /// A playlist's track list in its own order, which is the order entries were added
     /// unless someone has rearranged it.
     case oldestAdded
@@ -683,6 +685,7 @@ public enum LibrarySortOption: String, Codable, CaseIterable, Sendable, Identifi
         case .playsMost: "Plays (high to low)"
         case .smartPlaylistsFirst: "Smart Playlists"
         case .recentlyAdded: "Recently Added"
+        case .recentlyPlayed: "Recently Played"
         case .oldestAdded: "Oldest Added"
         case .random: "Random"
         }
@@ -694,7 +697,7 @@ public enum LibrarySortOption: String, Codable, CaseIterable, Sendable, Identifi
         switch self {
         case .titleAZ, .titleZA, .titleSymbolsFirst: true
         case .durationLongest, .durationShortest, .ratingHighest, .playsMost,
-             .smartPlaylistsFirst, .recentlyAdded, .oldestAdded, .random:
+             .smartPlaylistsFirst, .recentlyAdded, .recentlyPlayed, .oldestAdded, .random:
             false
         }
     }
@@ -712,7 +715,7 @@ public enum LibrarySortOption: String, Codable, CaseIterable, Sendable, Identifi
     public static let titleOptions: [LibrarySortOption] = [.titleAZ, .titleZA, .titleSymbolsFirst]
 
     public static let albumOptions: [LibrarySortOption] =
-        titleOptions + [.ratingHighest, .recentlyAdded, .random]
+        titleOptions + [.ratingHighest, .recentlyPlayed, .recentlyAdded, .random]
 
     public static let songOptions: [LibrarySortOption] =
         titleOptions + [.durationLongest, .durationShortest, .ratingHighest, .playsMost]
@@ -735,7 +738,7 @@ public enum LibrarySortOption: String, Codable, CaseIterable, Sendable, Identifi
     public func playlistDisplayOrder(of keys: [PlaylistEntrySortKey]) -> [Int] {
         let positions = Array(keys.indices)
         switch self {
-        case .oldestAdded, .smartPlaylistsFirst, .random:
+        case .oldestAdded, .smartPlaylistsFirst, .recentlyPlayed, .random:
             return positions
         case .recentlyAdded:
             return positions.reversed()

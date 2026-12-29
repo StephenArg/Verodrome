@@ -23,7 +23,7 @@ Verodrome is a native iPhone, iPad and CarPlay music player for your self-hosted
 - Browse **Artists, Albums, Songs, Genres, Playlists, Podcasts, Internet Radio, Favorites, Downloads, Shared links** and **Directories** (Subsonic servers only).
 - **Customizable library**: reorder or hide categories.
 - **Layouts**: 3- or 2-column grids, with or without titles, or a list.
-- **Sorting**: A–Z, Z–A, symbols first, duration, highest rated, most played, recently added, oldest added, random, and smart playlists first. You can also show only downloaded items.
+- **Sorting**: A–Z, Z–A, symbols first, duration, highest rated, most played, recently played, recently added, oldest added, random, and smart playlists first. You can also show only downloaded items.
 - Filter any list as you type, and jump through long lists with an A–Z scrubber.
 - Albums with several **discs** list each disc in its own section, and play from the first disc to the last.
 - **Artist pages** show popular tracks, from whichever source your server uses. You can favorite and rate artists on Navidrome and Ampache; other Subsonic servers support favorites only.

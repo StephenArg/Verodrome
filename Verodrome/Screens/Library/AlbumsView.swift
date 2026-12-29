@@ -90,12 +90,35 @@ struct AlbumsView: View {
             await AlbumExplicitTrackSync.backfillIfNeeded()
             await model.load(search: debouncedSearch, sort: sort, randomSeed: randomSeed)
         }
+        .task(id: sort) {
+            guard sort == .recentlyPlayed, await fetchRecentlyPlayed() else { return }
+            await model.load(search: debouncedSearch, sort: sort, randomSeed: randomSeed)
+        }
         .refreshable {
             if sort == .random {
                 randomSeed = Int.random(in: Int.min...Int.max)
             }
+            if sort == .recentlyPlayed {
+                await fetchRecentlyPlayed()
+            }
             await model.load(search: debouncedSearch, sort: sort, randomSeed: randomSeed)
         }
+    }
+
+    /// Asks the servers what was played last. The stored order is from the last time Home
+    /// refreshed, so it wouldn't have what was played since. False if none could answer.
+    @discardableResult
+    private func fetchRecentlyPlayed() async -> Bool {
+        // A sync ends with the same request, and the list reloads after it.
+        guard !librarySync.isSyncing else { return false }
+        var hasAnswer = false
+        for session in VerodromeKit.shared.visibleSessions {
+            guard let syncer = try? await VerodromeKit.shared.ensureLibrarySyncer(forAccount: session.accountKey),
+                  (try? await syncer.syncRecentAlbums()) != nil
+            else { continue }
+            hasAnswer = true
+        }
+        return hasAnswer && !Task.isCancelled
     }
 
     private var gridAlbums: [AlbumGridSnapshot] {
@@ -349,6 +372,8 @@ struct AlbumsView: View {
         case .recentlyAdded:
             // 1-based server newest rank; lower index = newer. Secondary title for ties.
             [SortDescriptor(\Album.newestIndex), SortDescriptor(\Album.sortTitle)]
+        case .recentlyPlayed:
+            [SortDescriptor(\Album.recentIndex), SortDescriptor(\Album.sortTitle)]
         case .random, .titleAZ, .titleZA, .titleSymbolsFirst, .durationLongest, .durationShortest,
              .playsMost, .smartPlaylistsFirst, .oldestAdded:
             // Random reorders in memory after the fetch; any stable store order is fine.
@@ -362,34 +387,37 @@ struct AlbumsView: View {
     /// The letter range is bounded to ASCII because `sortTitle` is case-folded, and
     /// anything folding above "z" sections as "?" and renders with the symbols.
     ///
-    /// Recently Added only includes albums the server ranked into `newestIndex` (> 0).
+    /// Recently Added and Recently Played only include albums the server ranked (> 0).
     private static func predicate(for request: LibraryFetchRequest) -> Predicate<Album>? {
-        let recentlyAddedOnly = request.sort == .recentlyAdded
-        let search = request.search
-
-        if request.isHeadPass {
-            guard request.sort.isAlphabetical else {
-                return recentlyAddedOnly ? #Predicate<Album> { $0.newestIndex > 0 } : nil
-            }
+        if request.isHeadPass, request.sort.isAlphabetical {
             if request.sort.showsSymbolsFirst {
                 return #Predicate<Album> { $0.sortTitle < "a" }
             }
             return #Predicate<Album> { $0.sortTitle >= "a" && $0.sortTitle < "{" }
         }
 
-        if search.isEmpty {
-            return recentlyAddedOnly ? #Predicate<Album> { $0.newestIndex > 0 } : nil
-        }
-        if recentlyAddedOnly {
+        let search = request.search
+        switch request.sort {
+        case .recentlyAdded:
+            guard !search.isEmpty else { return #Predicate<Album> { $0.newestIndex > 0 } }
             return #Predicate<Album> { album in
                 album.newestIndex > 0
                     && (album.title.localizedStandardContains(search)
                         || album.artistName?.localizedStandardContains(search) == true)
             }
-        }
-        return #Predicate<Album> { album in
-            album.title.localizedStandardContains(search)
-                || album.artistName?.localizedStandardContains(search) == true
+        case .recentlyPlayed:
+            guard !search.isEmpty else { return #Predicate<Album> { $0.recentIndex > 0 } }
+            return #Predicate<Album> { album in
+                album.recentIndex > 0
+                    && (album.title.localizedStandardContains(search)
+                        || album.artistName?.localizedStandardContains(search) == true)
+            }
+        default:
+            guard !search.isEmpty else { return nil }
+            return #Predicate<Album> { album in
+                album.title.localizedStandardContains(search)
+                    || album.artistName?.localizedStandardContains(search) == true
+            }
         }
     }
 }

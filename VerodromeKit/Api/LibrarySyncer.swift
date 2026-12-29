@@ -193,6 +193,13 @@ public protocol LibrarySyncer: Sendable {
 }
 
 extension LibrarySyncer {
+    /// The 80 albums played last. Every refresh goes through this: ranks past the end of
+    /// an answer are cleared, so one that asked for fewer would shorten the list.
+    @discardableResult
+    public func syncRecentAlbums() async throws -> [String] {
+        try await syncRecentAlbums(limit: 80)
+    }
+
     public func setFavorite(playableId: String, isFavorite: Bool) async throws {
         try await setFavorite(entityId: playableId, type: .song, isFavorite: isFavorite)
     }

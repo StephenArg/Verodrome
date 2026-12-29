@@ -173,6 +173,36 @@ final class LibraryListFetchTests: XCTestCase {
         XCTAssertTrue(try context.fetch(downloadedSearch).isEmpty)
     }
 
+    /// The Albums list in the order albums were played, alone and with a search.
+    func testRecentlyPlayedAlbumsFollowTheServersOrder() throws {
+        let (context, account) = try makeContext()
+        for (id, title, artist, rank) in [
+            ("1", "Alpha", "Miles Davis", 3), ("2", "Beta", nil, 1), ("3", "Never Played", "Miles Davis", 0),
+            ("4", "Miles Ahead", "Gil Evans", 2),
+        ] {
+            let album = Album(remoteId: id, title: title, account: account)
+            album.artistName = artist
+            album.recentIndex = rank
+            context.insert(album)
+        }
+        try context.save()
+
+        let order = [SortDescriptor(\Album.recentIndex), SortDescriptor(\Album.sortTitle)]
+        let played = FetchDescriptor<Album>(predicate: #Predicate { $0.recentIndex > 0 }, sortBy: order)
+        XCTAssertEqual(try context.fetch(played).map(\.remoteId), ["2", "4", "1"])
+
+        let search = "miles"
+        let found = FetchDescriptor<Album>(
+            predicate: #Predicate<Album> { album in
+                album.recentIndex > 0
+                    && (album.title.localizedStandardContains(search)
+                        || album.artistName?.localizedStandardContains(search) == true)
+            },
+            sortBy: order
+        )
+        XCTAssertEqual(try context.fetch(found).map(\.remoteId), ["4", "1"])
+    }
+
     func testHideExplicitPredicateFiltersInTheStore() throws {
         let (context, account) = try makeContext()
         let clean = Song(remoteId: "1", title: "Clean", account: account)

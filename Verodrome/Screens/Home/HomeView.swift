@@ -122,6 +122,8 @@ struct HomeView: View {
             onSeeAll: { section in
                 // Land on Albums already sorted the same way as this Home carousel.
                 switch section {
+                case .recentlyPlayed:
+                    settings.librarySort.albums = .recentlyPlayed
                 case .recentlyAdded:
                     settings.librarySort.albums = .recentlyAdded
                 case .randomAlbums:
@@ -340,7 +342,7 @@ struct HomeView: View {
         case .recentlyPlayed:
             var desc = FetchDescriptor<Album>(
                 predicate: #Predicate<Album> { $0.recentIndex > 0 },
-                sortBy: [SortDescriptor(\Album.recentIndex)]
+                sortBy: [SortDescriptor(\Album.recentIndex), SortDescriptor(\Album.sortTitle)]
             )
             desc.fetchLimit = 20
             return try filter.fetch(desc, in: context).map(Self.albumTile)
@@ -462,7 +464,7 @@ struct HomeView: View {
             guard let syncer = try? await VerodromeKit.shared.ensureLibrarySyncer(forAccount: session.accountKey)
             else { continue }
             _ = try? await syncer.syncNewestAlbums(limit: 40, tracks: .missing)
-            _ = try? await syncer.syncRecentAlbums(limit: 40)
+            _ = try? await syncer.syncRecentAlbums()
             try? await syncer.syncFavoriteAlbums()
         }
     }

@@ -560,7 +560,7 @@ public final class VerodromeKit: ObservableObject {
         // than sitting under a stale stage name.
         progress(LibrarySyncProgress(message: "Updating home…", fraction: LibrarySyncPhase.catalog.end))
         _ = try? await syncer.syncNewestAlbums(limit: 40, tracks: .missing)
-        _ = try? await syncer.syncRecentAlbums(limit: 40)
+        _ = try? await syncer.syncRecentAlbums()
         try? await syncer.syncFavoriteAlbums()
         try Task.checkCancellation()
         if session === activeSession { popularPrefetch?.warmupLikelyArtists() }
